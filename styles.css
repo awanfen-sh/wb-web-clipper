@@ -1,0 +1,90 @@
+.wbwc-setting-note {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin: 6px 0 12px 0;
+  line-height: 1.5;
+}
+.wbwc-setting-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.wbwc-image-list {
+  max-height: 45vh;
+  overflow-y: auto;
+  margin: 8px 0;
+}
+.wbwc-image-row {
+  padding: 4px 0;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+/* 文件名输入框：占满整行，长名字自动换行显示（textarea 原生支持换行） */
+.wbwc-image-name-input {
+  flex: 1 1 100%;
+  min-width: 0;
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 6px;
+  resize: vertical;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-normal);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.wbwc-image-select-all {
+  font-weight: 600;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.wbwc-image-row span {
+  overflow-wrap: anywhere;
+  font-size: var(--font-ui-smaller);
+}
+/* 图片列表项缩略图：固定 40x40 占位，加载失败时显示图标 */
+.wbwc-image-thumb {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wbwc-image-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wbwc-image-thumb-fallback {
+  color: var(--text-muted);
+  line-height: 1;
+}
+.wbwc-image-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+/* 捐赠弹窗：收款码居中显示，宽度自适应但不过大 */
+.wbwc-donate-qr {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 16px 0;
+}
+.wbwc-donate-qr-img {
+  max-width: min(320px, 80vw);
+  max-height: 60vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-primary);
+}

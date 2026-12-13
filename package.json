@@ -1,0 +1,25 @@
+{
+  "name": "wb-web-clipper",
+  "version": "1.0.8",
+  "description": "Obsidian plugin: clip Toutiao and Zhihu web pages to Markdown",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "test": "node tests/run.mjs"
+  },
+  "keywords": [
+    "obsidian",
+    "web-clipper",
+    "toutiao",
+    "zhihu"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.23.0",
+    "obsidian": "^1.5.7",
+    "typescript": "^5.9.3"
+  }
+}

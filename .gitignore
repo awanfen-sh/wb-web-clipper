@@ -1,0 +1,17 @@
+# 依赖与构建产物
+node_modules/
+tests/.build/
+*.tsbuildinfo
+
+# 本地历史版本包与解压目录（仅作备份，不进仓库）
+wb-web-clipper-v*/
+*.zip
+
+# 临时抓取/验证文件
+.tmp-*
+referrerpolicy-真机验证.md
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.swp
