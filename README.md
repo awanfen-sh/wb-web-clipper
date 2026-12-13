@@ -1,6 +1,6 @@
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.8**
+版本：**v1.0.9**
 
 把网页文章一键剪藏为 Markdown 笔记的 Obsidian 插件，安卓与桌面都能用。头条走移动端接口、知乎走登录票据通道、微信公众号与其它站点走通用正文提取；输出对齐 Obsidian 官方 Web Clipper 的 Article 模板（属性 + 干净正文 + 图片），离线可读、可编辑、可双链。
 
@@ -31,13 +31,13 @@
 
 ## 安装
 
-**安卓 / 桌面通用**：解压 `wb-web-clipper-v1.0.8.zip`，把 `main.js`、`manifest.json`、`styles.css` 三个文件复制到：
+**安卓 / 桌面通用**：解压 `wb-web-clipper-v1.0.9.zip`，把 `main.js`、`manifest.json`、`styles.css` 三个文件复制到：
 
 ```
 <你的库目录>/.obsidian/plugins/wb-web-clipper/
 ```
 
-然后 Obsidian → 设置 → 社区插件 → 打开社区插件 → 启用「网页剪藏助手」。
+然后 Obsidian → 设置 → 社区插件 → 打开社区插件 → 启用「WB Web Clipper」（中文名：网页剪藏助手）。
 
 - 安卓需在「设置 → 关于 → 开发者模式」允许加载社区插件；列表不刷新时重启 Obsidian。
 - 旧目录 `toutiao-clipper/` 建议停用，避免两个插件同时响应分享。
@@ -78,4 +78,4 @@
 ## 开发与分发
 
 - 源码结构、关键技术决策、完整更新记录见 [history.md](history.md)。
-- 分发协议：MIT（见 `LICENSE`）；插件包为 `wb-web-clipper-v1.0.8.zip`。
+- 分发协议：MIT（见 `LICENSE`）；插件包为 `wb-web-clipper-v1.0.9.zip`（可直接解压安装的精简包）。

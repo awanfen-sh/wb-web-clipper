@@ -183,7 +183,7 @@ export default class ToutiaoClipperPlugin extends Plugin {
     this.addSettingTab(new ToutiaoClipperSettingTab(this.app, this));
 
     // 入口 1：左侧边栏 ribbon 按钮 —— 下载当前笔记中的图片（桌面与安卓均显示）
-    this.addRibbonIcon("image-down", "网页剪藏助手: 下载当前笔记中的图片", () => {
+    this.addRibbonIcon("image-down", "WB Web Clipper: 下载当前笔记中的图片", () => {
       void this.downloadCurrentNoteImages();
     });
 
@@ -241,7 +241,7 @@ export default class ToutiaoClipperPlugin extends Plugin {
 
     this.addCommand({
       id: "download-current-note-images",
-      name: "网页剪藏助手: 下载当前笔记中的图片",
+      name: "WB Web Clipper: 下载当前笔记中的图片",
       checkCallback: (checking: boolean) => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") return false;

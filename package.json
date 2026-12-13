@@ -1,6 +1,6 @@
 {
   "name": "wb-web-clipper",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Obsidian plugin: clip Toutiao and Zhihu web pages to Markdown",
   "main": "main.js",
   "scripts": {

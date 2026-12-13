@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.8**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.9**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,14 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.9**（2026-12-13）：**社区上架合规微调**。
+  - 改动文件：`manifest.json`、`main.ts`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、版本文件。
+  - 插件显示名：`manifest.name` 由中文「网页剪藏助手」改为英文 `WB Web Clipper`（符合社区「prefer English names / Basic Latin characters」建议；中文名保留在文档说明中，插件 id `wb-web-clipper` 不变）；ribbon 与命令名前缀同步改为 `WB Web Clipper: ...`。
+  - 描述合规：`manifest.description` 结尾中文句号改为英文 `.`，去掉 `obsidian://` 特殊符号，改为「协议链接」；英文句点结尾符合官方要求。
+  - GitHub 仓库 description 填英文：`Clip web pages to Markdown notes in Obsidian (Android & desktop)`。
+  - 验证：`npm run build` 通过；`npm test` 257 项全通过（改写 2 项命令/ribbon 标题断言）。
+  - 提醒：manifest 改动需重新发版；v1.0.9 Release 需替换三资产并上传精简插件包 `wb-web-clipper-v1.0.9.zip`。
 
 - **v1.0.8**（2026-12-12）：**精简设置与文档、收款码内嵌、分发信息完善**。
   - 改动文件：`src/settings.ts`、`src/clipper.ts`、`src/donate-modal.ts`、`src/donate-image-data.ts`（新增）、`tests/run.mjs`、`README.md`（重写为精简版）、`使用手册.md`、`LICENSE`、`manifest.json`、`history.md`（本文，由原 README.md 更名）、版本文件。

@@ -2608,7 +2608,7 @@ const plugin = new MainPlugin({});
 await plugin.onload();
 check("ribbon 按钮已替换为「下载当前笔记中的图片」", () => {
   assert.ok(globalThis.__ribbon, "应调用 addRibbonIcon");
-  assert.match(globalThis.__ribbon.title, /网页剪藏助手: 下载当前笔记中的图片/);
+  assert.match(globalThis.__ribbon.title, /WB Web Clipper: 下载当前笔记中的图片/);
   assert.equal(typeof globalThis.__ribbon.cb, "function");
 });
 function findModalEl(root, pred) {
@@ -2824,7 +2824,7 @@ await checkAsync("当前笔记无网络图片 → 提示且不弹窗", async () 
 check("注册了「下载当前笔记中的图片」命令", () => {
   const cmd = globalThis.__commands.find((c) => c.id === "download-current-note-images");
   assert.ok(cmd, "应注册 download-current-note-images 命令");
-  assert.equal(cmd.name, "网页剪藏助手: 下载当前笔记中的图片");
+  assert.equal(cmd.name, "WB Web Clipper: 下载当前笔记中的图片");
   assert.equal(cmd.checkCallback(true), true, "有 markdown 笔记时命令可用");
 });
 await checkAsync("命令面板「输入链接」入口仍可剪藏网址", async () => {
