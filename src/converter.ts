@@ -60,6 +60,35 @@ export function wechatOriginalImageUrl(url: string): string {
   return path.replace(/\/\d+$/, "/0") + query;
 }
 
+/**
+ * v1.0.11：提取 <pre> 代码块为 Markdown 围栏，并用占位符替代原 html。
+ * 代码块里的缩进与换行必须原样保留（Python / Shell 靠它们表达结构），
+ * 所以要在 inline() 之前抽走，避免被后续的标签清理与空白折叠压平。
+ * 只解码实体、剥掉标签，不改代码内容本身。
+ */
+function extractPreBlocks(html: string): { html: string; blocks: string[] } {
+  const blocks: string[] = [];
+  const replaced = html.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_full, inner: string) => {
+    // 常见结构 <pre><code class="language-js">…</code></pre>，取语言标记用于高亮
+    const langMatch = inner.match(
+      /<code\b[^>]*class=["'][^"']*language-([a-zA-Z0-9+#._-]+)/i
+    );
+    const lang = langMatch ? langMatch[1] : "";
+    let code = inner
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/?code\b[^>]*>/gi, "")
+      .replace(/<[^>]+>/g, "");
+    code = decodeEntities(code).replace(/^\n+|\n+$/g, "");
+    // 代码本身含连续反引号时换用更长围栏，避免提前闭合
+    const fence = /`{3,}/.test(code) ? "~~~~" : "```";
+    const block = `${fence}${lang}\n${code}\n${fence}`;
+    const token = `WBPREBLOCK@@${blocks.length}@@END`;
+    blocks.push(block);
+    return `\n\n${token}\n\n`;
+  });
+  return { html: replaced, blocks };
+}
+
 /** 包裹内容但不产生额外空行的行内转换 */
 function inline(text: string): string {
   let s = text;
@@ -104,6 +133,10 @@ export function htmlToMarkdown(html: string): string {
   s = s.replace(/<!--[\s\S]*?-->/g, "");
   // 空图片说明段
   s = s.replace(/<p[^>]*class=["'][^"']*pgc-img-caption[^"']*["'][^>]*>\s*<\/p>/gi, "");
+
+  // v1.0.11：<pre> 代码块先抽成占位符，保留缩进/换行，稍后原样放回
+  const pre = extractPreBlocks(s);
+  s = pre.html;
 
   // 标题 h1~h6（头条 h1 常是 section 标题）
   s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_f, n: string, inner: string) => {
@@ -182,6 +215,11 @@ export function htmlToMarkdown(html: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/^\n+|\n+$/g, "");
+
+  // 放回代码块：占位符是纯文本 token，前面 inline() 不会改动它
+  for (let i = 0; i < pre.blocks.length; i += 1) {
+    s = s.split(`WBPREBLOCK@@${i}@@END`).join(pre.blocks[i]);
+  }
 
   return s.trim();
 }

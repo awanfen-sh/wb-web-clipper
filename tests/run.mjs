@@ -171,6 +171,28 @@ check("真实头条正文片段", () => {
   assert.ok(md.includes("![](https://p3-sign.toutiaoimg.com/a.png)"));
 });
 check("空输入", () => assert.equal(htmlToMarkdown(""), ""));
+// v1.0.11：<pre> 代码块保留缩进/换行，转成 ``` 围栏
+check("<pre> 代码块：多行缩进原样保留、转成围栏", () => {
+  const md = htmlToMarkdown("<p>用法</p><pre><code>def add(a, b):\n    return a + b</code></pre>");
+  assert.ok(md.includes("```\ndef add(a, b):\n    return a + b\n```"), "缩进与换行必须原样保留，实际：" + JSON.stringify(md));
+  assert.ok(md.includes("用法"));
+});
+check("<pre> 代码块：language class 作为围栏语言、实体解码、<br> 转换行", () => {
+  const md = htmlToMarkdown('<pre><code class="language-js">if (a &lt; b) {\n  go();<br>}</code></pre>');
+  assert.ok(md.includes("```js\nif (a < b) {\n  go();\n}\n```"), "实际：" + JSON.stringify(md));
+});
+check("<pre> 代码块：含连续反引号时换用 ~~~~ 围栏", () => {
+  const md = htmlToMarkdown("<pre><code>echo ```\nsecond</code></pre>");
+  assert.ok(md.includes("~~~~\necho ```\nsecond\n~~~~"), "实际：" + JSON.stringify(md));
+});
+check("<pre> 代码块：无 <code> 包裹也能识别", () => {
+  const md = htmlToMarkdown("<pre>line one\n  line two</pre>");
+  assert.ok(md.includes("```\nline one\n  line two\n```"), "实际：" + JSON.stringify(md));
+});
+check("<pre> 代码块：inline 标记不被二次解析", () => {
+  const md = htmlToMarkdown("<pre><code>**not bold** &amp; `not code`</code></pre>");
+  assert.ok(md.includes("```\n**not bold** & `not code`\n```"), "代码块内文本不应被 markdown 化，实际：" + JSON.stringify(md));
+});
 // v1.0.6：微信正文图片默认给 /640 缩略图，归一化到 /0 原图
 check("微信图片URL：/640 缩略图归一化为 /0 原图、保留 query", () => {
   assert.equal(

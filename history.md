@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.10**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.11**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,14 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.11**（2026-12-13）：**补 `<pre>` 代码块支持 + 重建规范 lock**。
+  - 改动文件：`src/converter.ts`、`tests/run.mjs`、`package-lock.json`、`manifest.json`、`package.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
+  - `<pre>` 代码块：`converter.ts` 新增 `extractPreBlocks()`，在 `htmlToMarkdown()` 的行内转换之前把 `<pre>(<code class=language-*>)` 整块抽成占位符，解码实体、剥残余标签、保留原始缩进与换行，输出为 ``` 围栏（代码内含连续反引号时自动改用 `~~~~`；有 language class 则作为围栏语言）；末尾再把占位符原样放回，避免被 `inline()` 与空白折叠压平。此前只处理行内 `<code>`，技术博客的多行代码会被挤成一行、丢失缩进。
+  - 依赖 lock：用官方源（`registry.npmjs.org`）在隔离目录重建 `package-lock.json`，39 个条目全部补齐 `resolved` / `integrity`（原 15 个条目缺这两个字段，是社区审核 `Source review dependency installation failed` 的本侧可疑成因）；无 `builtin-modules` 残留。
+  - 文档变更：README / 使用手册 / history 版本头与 zip 名同步 v1.0.11，第九节新增本条，版本文件升 v1.0.11。
+  - 验证：`npm run build` 通过；`npm test` **251 项全通过**（新增 5 项 `<pre>` 回归：多行缩进、language/实体/`br`、反引号围栏、无 `<code>` 包裹、inline 标记不被二次解析）。
+  - 说明：Release 需新建 tag `1.0.11`，上传 `main.js`、`manifest.json`、`styles.css` 与 `wb-web-clipper-v1.0.11.zip`；社区后台点 `Check for new releases` 重新审核。
 
 - **v1.0.10**（2026-12-13）：**社区自动审核合规修复**，移除旧 `__zse_ck` 求解通道，只保留 `z_c0` 登录票据与 SSR/API 兜底。
   - 改动文件：`manifest.json`、`main.ts`、`src/zhihu.ts`、`src/zhihu-cookie.ts`、`src/settings.ts`、`src/share-menu.ts`、`styles.css`、`tools/zhihu_clip.py`、`tests/run.mjs`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
