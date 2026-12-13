@@ -6,7 +6,7 @@ import { App, Platform } from "obsidian";
  *
  * 参考开源插件 zimya/zhihu_obsidian 的 login_service.ts 思路：
  * - 用 @electron/remote 拿到 webview 的 webContentsId → session.cookies
- * - __zse_ck 可能晚于页面加载写入，需短轮询等待
+ * - z_c0 可能晚于页面加载写入，需短轮询等待
  *
  * 重要：这些属于 Obsidian 内部 API，安卓端没有 Electron / webviewer，
  * 全部路径都做能力探测并给出可读提示，绝不 throw 到 UI 层。
@@ -35,7 +35,7 @@ export interface CookieFetchResult {
 /**
  * 通过内置 Web viewer 获取知乎登录票据 z_c0。
  * 成功时 cookie 为可直接填入设置的 z_c0=... 字符串。
- * 若会话里没有 z_c0（未登录），回退读取旧 __zse_ck，保证老流程可用。
+ * 未登录时会话里没有 z_c0，给出可读提示。
  */
 export async function fetchZhihuCookieViaWebviewer(
   app: App
@@ -208,8 +208,8 @@ export async function fetchZhihuCookieViaWebviewer(
       };
     }
 
-    // 轮询等待登录票据：z_c0 优先（账号登录态、跨设备可用），
-    // 回退 __zse_ck（旧指纹签名流程）。Cookie 可能晚于页面加载事件写入。
+    // 轮询等待登录票据 z_c0（账号登录态、跨设备可用）；
+    // Cookie 可能晚于页面加载事件写入。
     let sessionCookies:
       | { get?: (filter: { url: string }) => Promise<ElectronCookieLike[]> }
       | undefined;
@@ -246,15 +246,6 @@ export async function fetchZhihuCookieViaWebviewer(
           ok: true,
           cookie: `z_c0=${zc0.value}`,
           message: "已获取知乎 z_c0 登录票据并填入设置，可在手机上直接剪藏知乎了。",
-        };
-      }
-      // 未登录时无 z_c0：回退旧 __zse_ck，保证老的指纹签名流程仍可用
-      const zse = cookies.find((c) => c.name === "__zse_ck" && c.value);
-      if (zse) {
-        return {
-          ok: true,
-          cookie: `__zse_ck=${zse.value}`,
-          message: "已获取知乎 Cookie（__zse_ck）并填入设置；如需跨设备稳定使用，请先在浏览器登录知乎后重新获取 z_c0。",
         };
       }
       await sleep(800);

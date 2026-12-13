@@ -1,4 +1,4 @@
-import { requestUrl } from "obsidian";
+import { Platform, requestUrl } from "obsidian";
 import { htmlToMarkdown } from "./converter";
 import { extractFirstUrl, extractZhihuTarget, pickLocation, type ZhihuTarget } from "./parser";
 import type { ParsedArticle } from "./types";
@@ -10,11 +10,9 @@ import type { ParsedArticle } from "./types";
  * `<script id="js-initialData">` JSON 里（entities.answers / articles），
  * 无需登录；`/api/v4/*` 普遍要求登录，不作为首选。
  *
- * 裸回答链接 `/answer/{id}` 有两种情况：
- *  1. 首跳就带 SSR 正文，随后 302 到规范问题链接；
- *  2. 先返回 zse-ck JS 质询页，浏览器执行脚本设置 Cookie 后才拿到正文。
- * 插件两种都处理：先解析任意响应正文（含 302 的 body），若遇到质询页则在
- * 本地求解 Cookie 后重试，不依赖 WebView/登录。
+ * 裸回答链接 `/answer/{id}` 可能首跳就带 SSR 正文，随后 302 到规范问题链接。
+ * 插件先解析任意响应正文（含 302 的 body），再决定是否跟随跳转。
+ * 知乎的 zse-ck 脚本求解通道已移除；安全验证场景依赖 z_c0 登录票据。
  */
 
 const UA_MOBILE =
@@ -383,18 +381,8 @@ export function parseZhihuPage(
 type Headers = Record<string, unknown>;
 type FakeRecord = Record<string, unknown>;
 
-/**
- * 组装尽量接近浏览器的请求头；cookie 非空时带上站点会话。
- * omitPlatform：使用用户导入的 __zse_ck 时必须为 true——该 Cookie 由电脑 Chrome
- * 求解生成，内部绑定了生成时的平台指纹。实测带上本插件硬编码的
- * sec-ch-ua-platform（"Windows"/"Android"）会与 Cookie 内指纹不一致，
- * 服务端直接返回安全验证页；去掉这一个头后桌面/安卓 UA 均能拿到正文。
- */
-function zhihuHeaders(
-  ua: string,
-  cookie: string,
-  omitPlatform = false
-): Record<string, string> {
+/** 组装尽量接近浏览器的请求头；cookie 非空时带上站点会话。 */
+function zhihuHeaders(ua: string, cookie: string): Record<string, string> {
   const mobile = ua === UA_MOBILE;
   const headers: Record<string, string> = {
     "User-Agent": ua,
@@ -409,9 +397,7 @@ function zhihuHeaders(
     "sec-ch-ua-mobile": mobile ? "?1" : "?0",
     Referer: "https://www.zhihu.com/",
   };
-  if (!omitPlatform) {
-    headers["sec-ch-ua-platform"] = mobile ? '"Android"' : '"Windows"';
-  }
+  headers["sec-ch-ua-platform"] = mobile ? '"Android"' : '"Windows"';
   if (cookie) headers.Cookie = cookie;
   return headers;
 }
@@ -454,328 +440,9 @@ function mergeCookies(oldCookie: string, newCookie: string): string {
   return Array.from(map, ([k, v]) => `${k}=${v}`).join("; ");
 }
 
-function hasZseCookie(cookie: string): boolean {
-  return /(?:^|;\s*)__zse_ck=/.test(cookie);
-}
-
 /** 归一化 HTML/JSON 里被转义的斜杠，便于匹配 canonical */
 function normalizeEscapedSlashes(value: string): string {
   return value.replace(/\\\//g, "/").replace(/\\u002F/gi, "/");
-}
-
-/** 提取知乎 zse-ck 质询页里的 token 与脚本地址 */
-export function extractZseChallenge(
-  html: string
-): { token: string; scriptUrl: string } | null {
-  if (!html) return null;
-  const tokenMatch =
-    html.match(/<meta[^>]*\bid=["']zh-zse-ck["'][^>]*\bcontent=["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]*\bcontent=["']([^"']+)["'][^>]*\bid=["']zh-zse-ck["']/i);
-  // 脚本地址可能改名（zse-ck / challenge / guard / security），放宽匹配
-  const scriptMatch =
-    html.match(/<script[^>]*\bsrc=["']([^"']*zse-ck[^"']*)["']/i) ||
-    html.match(/<script[^>]*\bsrc=["']([^"']*(?:challenge|guard|security|captcha)[^"']*)["']/i);
-  if (!tokenMatch || !tokenMatch[1] || !scriptMatch || !scriptMatch[1]) return null;
-  let scriptUrl = scriptMatch[1];
-  try {
-    scriptUrl = new URL(scriptUrl, "https://www.zhihu.com/").href;
-  } catch {
-    return null;
-  }
-  return { token: tokenMatch[1], scriptUrl };
-}
-
-/**
- * 在本地沙箱里执行知乎的 zse-ck 脚本，得到 `__zse_ck` Cookie 值。
- * 脚本只访问传入的 document/window 替身，不会改动 Obsidian 页面。
- * 失败返回空字符串，调用方继续用其他重试路径。
- */
-type ZseBrowserHandle = { readCk: () => string; readCookie: () => string };
-
-/**
- * 在插件所在的真实 WebView 环境执行知乎校验脚本。
- *
- * 2026 版 zse-ck 脚本是 WASM + VMP 动态门禁，本地假 DOM 算出的 ck 会被
- * 服务端判为异常；真 WebView 里有 canvas/WebGL/navigator 指纹，成功率高得多。
- * 关键细节：
- *  1. 脚本读取 `document.currentScript` 的 data-assets-tracker-config，缺了会在
- *     计算前掉进 catch，直接写入默认无效 ck（001_...）。必须补 stub。
- *  2. `sc()` 在 WebAssembly.instantiate 的 Promise 回调里才写 Cookie，同步返回
- *     `__g.ck` 往往还没生成；这里返回句柄，由调用方轮询 Cookie 与 __g.ck。
- *  3. 代理拦截 Cookie 写入与 location.reload，避免刷新 Obsidian 页面。
- */
-function runZseScriptInBrowser(
-  script: string,
-  token: string,
-  pageUrl: string,
-  ua: string,
-  scriptUrl = ""
-): ZseBrowserHandle | null {
-  if (typeof document === "undefined" || typeof window === "undefined") return null;
-  let meta: HTMLElement | null = null;
-  try {
-    const doc = document;
-    meta = doc.createElement("meta");
-    meta.id = "zh-zse-ck";
-    meta.setAttribute("content", token);
-    const host = doc.head || doc.documentElement;
-    if (!host) return null;
-    host.appendChild(meta);
-
-    const locationStub: FakeRecord = {
-      protocol: "https:",
-      href: pageUrl,
-      host: "www.zhihu.com",
-      reload: () => undefined,
-      assign: () => undefined,
-      replace: () => undefined,
-    };
-    let writtenCookie = "";
-    const currentScriptStub = {
-      src: scriptUrl,
-      getAttribute: (name: string): string => {
-        if (/data-assets-tracker-config/i.test(name)) {
-          return JSON.stringify({ appName: "zse_ck", artifactTag: "zse_ck", spanName: "zse_ck" });
-        }
-        if (/^src$/i.test(name)) return scriptUrl;
-        return "";
-      },
-    };
-    const docProxy = new Proxy(doc, {
-      get(target, prop) {
-        if (prop === "cookie") return writtenCookie;
-        if (prop === "currentScript") return currentScriptStub;
-        if (prop === "querySelector") {
-          return (selector: string): unknown => {
-            if (/data-assets-tracker-config/i.test(selector)) return currentScriptStub;
-            const fn = Reflect.get(target, prop, target);
-            return typeof fn === "function"
-              ? (fn as (s: string) => unknown).call(target, selector)
-              : null;
-          };
-        }
-        const value = Reflect.get(target, prop, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-      set(target, prop, value) {
-        if (prop === "cookie") {
-          writtenCookie = String(value);
-          return true;
-        }
-        return Reflect.set(target, prop, value, target);
-      },
-    });
-    const navProxy = new Proxy(navigator, {
-      get(target, prop) {
-        if (prop === "userAgent") return ua;
-        const value = Reflect.get(target, prop, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-    const storageStub: FakeRecord = {
-      setItem: () => undefined,
-      getItem: () => null,
-      removeItem: () => undefined,
-      clear: () => undefined,
-      key: () => null,
-      length: 0,
-    };
-    const winTarget: ProxyHandler<FakeRecord> = {
-      get(target: FakeRecord, prop: string | symbol): unknown {
-        // 脚本若通过 window.window / self.top 绕一圈，仍要拿到代理，否则真实
-        // location.reload() 会把 Obsidian 整个页面刷新掉。
-        if (prop === "window" || prop === "self" || prop === "top" || prop === "parent" ||
-            prop === "globalThis") return proxy;
-        if (prop === "location") return locationStub;
-        if (prop === "document") return docProxy;
-        if (prop === "navigator") return navProxy;
-        if (prop === "sessionStorage" || prop === "localStorage") return storageStub;
-        const value = Reflect.get(target, prop, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    };
-    const proxy = new Proxy(window as unknown as FakeRecord, winTarget);
-    // 用独立 sandbox 暴露异步计算后的 __g，避免污染全局对象。
-    const sandbox: FakeRecord = { g: null };
-
-    const body = `"use strict";\n${script}\n;sandbox.g = (typeof __g !== "undefined" ? __g : null);`;
-    // eslint-disable-next-line no-new-func
-    const run = new Function(
-      "window", "self", "top", "globalThis", "document", "location", "navigator",
-      "sessionStorage", "localStorage", "sandbox", body
-    );
-    run(
-      proxy, proxy, proxy, proxy, docProxy, locationStub, navProxy,
-      storageStub, storageStub, sandbox
-    );
-    return {
-      readCk: () => {
-        const g = asRecord(sandbox.g);
-        return typeof g?.ck === "string" && g.ck ? g.ck : "";
-      },
-      readCookie: () => writtenCookie,
-    };
-  } catch {
-    return null;
-  } finally {
-    try {
-      if (meta && meta.parentNode) meta.parentNode.removeChild(meta);
-    } catch {
-      // ignore
-    }
-  }
-}
-
-/** sc() 写入的 Cookie 形如 `__zse_ck=<ck>-<token>`，从中还原完整值 */
-function ckFromCookie(cookie: string, token: string): string {
-  const m = cookie.match(/(?:^|;\s*)__zse_ck=([^;]*)/);
-  if (!m) return "";
-  let value = m[1].trim();
-  try {
-    value = decodeURIComponent(value);
-  } catch {
-    // 保留原值
-  }
-  const suffix = `-${token}`;
-  if (suffix && value.endsWith(suffix)) value = value.slice(0, -suffix.length);
-  return value ? `${value}-${token}` : "";
-}
-
-/**
- * 本地替身环境求解：真机实测此路径算出的 ck 会被知乎接受（403 质询页会
- * 变成 40362 风控 JSON，而非再次质询），优先使用。
- */
-function solveZseCookieWithStub(
-  script: string,
-  token: string,
-  pageUrl: string,
-  ua: string
-): string {
-  try {
-    const element = {
-      getAttribute: () => token,
-      setAttribute: () => undefined,
-    };
-    const documentStub: FakeRecord = {
-      getElementById: () => element,
-      getElementsByTagName: () => element,
-      createElement: () => ({
-        style: {},
-        setAttribute: () => undefined,
-        appendChild: () => undefined,
-      }),
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      cookie: "",
-      head: { appendChild: () => undefined },
-      body: { appendChild: () => undefined },
-      referrer: "",
-    };
-    const locationStub: FakeRecord = {
-      protocol: "https:",
-      href: pageUrl,
-      host: "www.zhihu.com",
-      reload: () => undefined,
-    };
-    const windowStub: FakeRecord = {
-      location: locationStub,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      navigator: { userAgent: ua },
-      document: documentStub,
-      sessionStorage: { setItem: () => undefined, getItem: () => null },
-      localStorage: { setItem: () => undefined, getItem: () => null },
-      setTimeout: () => 0,
-      clearTimeout: () => undefined,
-      eval,
-    };
-    windowStub.window = windowStub;
-    windowStub.self = windowStub;
-    windowStub.top = windowStub;
-    windowStub.globalThis = windowStub;
-
-    const body = `"use strict";\n${script}\n;return typeof __g !== "undefined" && __g.ck;`;
-    // eslint-disable-next-line no-new-func
-    const run = new Function(
-      "globalThis",
-      "window",
-      "self",
-      "top",
-      "document",
-      "location",
-      "navigator",
-      "sessionStorage",
-      "localStorage",
-      "setTimeout",
-      "clearTimeout",
-      body
-    );
-    const ck = run(
-      windowStub,
-      windowStub,
-      windowStub,
-      windowStub,
-      documentStub,
-      locationStub,
-      windowStub.navigator,
-      windowStub.sessionStorage,
-      windowStub.localStorage,
-      windowStub.setTimeout,
-      windowStub.clearTimeout
-    );
-    return typeof ck === "string" && ck ? `${ck}-${token}` : "";
-  } catch {
-    return "";
-  }
-}
-
-/**
- * 求解 zse-ck Cookie（同步版，测试与无 WebView 环境使用）。
- * 真 WebView 可用时优先真实环境：新版脚本的 WASM/VMP 指纹校验不认假 DOM。
- */
-export function solveZseCookie(
-  script: string,
-  token: string,
-  pageUrl: string,
-  ua = UA_MOBILE,
-  scriptUrl = ""
-): string {
-  if (!script || !token) return "";
-  const handle = runZseScriptInBrowser(script, token, pageUrl, ua, scriptUrl);
-  if (handle) {
-    const fromCookie = ckFromCookie(handle.readCookie(), token);
-    if (fromCookie) return fromCookie;
-    const raw = handle.readCk();
-    if (raw) return `${raw}-${token}`;
-  }
-  return solveZseCookieWithStub(script, token, pageUrl, ua);
-}
-
-/**
- * 求解 zse-ck Cookie（异步版，插件实际调用）。
- * 新版脚本在 WebAssembly.instantiate 的 Promise 回调里才写 Cookie，
- * 因此执行后轮询一小段时间，拿到 Cookie 再返回；Node 测试环境仍走同步替身。
- */
-export async function solveZseCookieAsync(
-  script: string,
-  token: string,
-  pageUrl: string,
-  ua = UA_MOBILE,
-  scriptUrl = ""
-): Promise<string> {
-  if (!script || !token) return "";
-  const handle = runZseScriptInBrowser(script, token, pageUrl, ua, scriptUrl);
-  if (handle) {
-    for (let i = 0; i < 16; i++) {
-      const fromCookie = ckFromCookie(handle.readCookie(), token);
-      if (fromCookie) return fromCookie;
-      const raw = handle.readCk();
-      // __g.ck 有值但 Cookie 迟迟没写，说明脚本走了兜底分支，再给几次机会
-      if (raw && i >= 4) return `${raw}-${token}`;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-  return solveZseCookieWithStub(script, token, pageUrl, ua);
 }
 
 type ZhihuResponse = {
@@ -806,7 +473,7 @@ async function requestZhihuViaFetch(url: string, cookie = ""): Promise<ZhihuResp
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "Accept-Language": "zh-CN,zh;q=0.9",
     };
-    // 本地求出的 __zse_ck 需要主动带上；Chromium 通常禁止设置 Cookie 头，
+    // 保留显式 Cookie 参数；Chromium 通常禁止设置 Cookie 头，
     // 但 Obsidian WebView 的 webSecurity 配置可能放行，值得一试。
     if (cookie) headers.Cookie = cookie;
     const resp = (await (fetchFn as (u: string, init: Record<string, unknown>) => Promise<unknown>)(
@@ -996,16 +663,13 @@ async function requestZhihu(
   url: string,
   ua: string,
   cookie: string,
-  noRedirect: boolean,
-  omitPlatform = false
+  noRedirect: boolean
 ): Promise<ZhihuResponse> {
   const params: Record<string, unknown> = {
     url,
     method: "GET",
-    headers: zhihuHeaders(ua, cookie, omitPlatform),
-    // 关键：知乎用 403 返回 zse-ck 质询页。requestUrl 默认在 4xx 时抛异常，
-    // 异常对象不带响应体，质询页会被丢弃（真机上表现为 Request failed, status 403）。
-    // throw:false 才能读到 403 的 text/headers，进而本地求解 Cookie 后重试。
+    headers: zhihuHeaders(ua, cookie),
+    // 知乎会用 4xx 返回验证页；throw:false 才能读到响应体用于诊断。
     throw: false,
   };
   if (noRedirect) params.followRedirects = false;
@@ -1170,7 +834,7 @@ function describePage(html: string, status: number, target: ZhihuTarget): string
   const ssrKeys = ssr ? Object.keys(ssr).slice(0, 6).join(",") : "";
   const initialState = ssr ? asRecord(ssr.initialState) : null;
   const stateKeys = initialState ? Object.keys(initialState).slice(0, 8).join(",") : "";
-  const challenge = extractZseChallenge(html);
+  const challenge = /zh-zse-ck|zse-ck/i.test(html);
   // 验证页正文不在 SSR 时，输出 HTML 里所有外部脚本，便于判断验证机制
   const allScripts = Array.from(html.matchAll(/<script[^>]*\bsrc=["']([^"']+)["']/gi))
     .map((m) => m[1])
@@ -1188,50 +852,14 @@ function describePage(html: string, status: number, target: ZhihuTarget): string
 }
 
 /**
- * 用户自定义 Cookie 优先通道：用 requestUrl 直接带 Cookie 抓页面。
- * 实测：真实 Chrome 验证后导出的 __zse_ck 可跨设备复用，纯 HTTP（不执行 JS）
- * 带上它即可从 SSR 拿到正文，桌面/安卓 UA 均可。命中即返回，失败回落原有通道。
- */
-async function fetchZhihuWithCustomCookie(
-  url: string,
-  cookie: string,
-  target: ZhihuTarget,
-  ua: string
-): Promise<ParsedArticle | null> {
-  const normalized = normalizeZhihuCookie(cookie);
-  if (!normalized) return null;
-  const candidates = [url];
-  if (target.kind === "answer") {
-    // 裸回答链接：规范问题页一并尝试，避免首跳 302 空壳
-    const canonicalAnswer = `https://www.zhihu.com/question/${target.questionId || ""}/answer/${target.id}`;
-    if (target.questionId && !candidates.includes(canonicalAnswer)) {
-      candidates.push(canonicalAnswer);
-    }
-  }
-  for (const candidate of candidates) {
-    try {
-      // 关键：导入的 __zse_ck 绑定生成端平台指纹，必须省略 sec-ch-ua-platform，
-      // 否则服务端判定指纹不匹配并返回安全验证页（实测确认）。
-      const resp = await requestZhihu(candidate, ua, normalized, false, true);
-      const article = parseResponseHtml(resp.text, resp.finalUrl || candidate, target);
-      if (article) return article;
-    } catch {
-      // 自定义 Cookie 通道失败不影响后续默认通道
-    }
-  }
-  return null;
-}
-
-/**
  * 从用户粘贴的任意内容里挑出 z_c0 值（裸值），用于拼成 Cookie 头。
  * 支持三种输入：
  *  1. 完整 Cookie 头：`z_c0=2|1:0|...; d_c0=xxx` → 取 z_c0 段的值
  *  2. 裸值：`2|1:0|10:...|4:z_c0|92:Mi4x...`（以数字开头，含 | 分隔）
  *  3. 带前缀的整行：`Cookie: z_c0=...`
- * 取不到时返回空串（此时可能填的是旧 __zse_ck，交给旧通道处理）。
+ * 取不到时返回空串。
  *
- * 注意：z_c0 与旧 __zse_ck 都是「数字开头」，靠是否含 z_c0 标记区分，
- * 不可仅凭 /^\d/ 判断——否则裸 z_c0 会被误补成 __zse_ck= 前缀（实测坑）。
+ * 注意：裸 z_c0 也是数字开头，必须靠是否含 |4:z_c0| 段区分。
  */
 export function extractZc0(raw: string): string {
   let value = (raw || "").trim();
@@ -1246,26 +874,19 @@ export function extractZc0(raw: string): string {
 }
 
 /**
- * 规范化用户填入的知乎 Cookie：优先 z_c0（新登录票据通道），
- * 保留对旧 __zse_ck 的兼容，供降级通道使用。
+ * 规范化用户填入的知乎 Cookie：只接受 z_c0 登录票据。
  */
 export function normalizeZhihuCookie(raw: string): string {
   const value = (raw || "").trim();
   if (!value) return "";
   const zc0 = extractZc0(value);
-  if (zc0) return `z_c0=${zc0}`;
-  if (/(?:^|;\s*)__zse_ck\s*=/i.test(value)) return value;
-  // 旧裸值以数字开头（005_/009_ 等），保留原行为
-  if (/^\d/.test(value)) return `__zse_ck=${value}`;
-  if (/[=;]/.test(value)) return value;
-  return `__zse_ck=${value}`;
+  return zc0 ? `z_c0=${zc0}` : "";
 }
 
 /**
  * z_c0 登录票据通道（2026-12 新增，安卓端核心解法）。
  *
- * __zse_ck 是设备指纹签名，绑定生成它的浏览器，导入安卓后指纹对不上必被拦；
- * 而 z_c0 是账号登录票据，与服务端的会话绑定、不绑客户端指纹，可跨设备复用。
+ * z_c0 是账号登录票据，与服务端的会话绑定、不绑客户端指纹，可跨设备复用。
  * 走原生 requestUrl 直接打 JSON API，响应是 JSON 而非「安全验证」SPA，
  * 不受页面 JS 是否执行影响，安卓可用。
  */
@@ -1375,13 +996,9 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
             ? `https://www.zhihu.com/question/${target.questionId}/answer/${target.id}`
             : articleSourceUrl;
 
-  // 关键：zse-ck 脚本会把 navigator 指纹（含 UA）写进 ck。若求解时用硬编码 UA，
-  // 而 WebView fetch 用真实 UA，服务端看到的指纹前后不一致会直接拒绝 Cookie。
-  // 真机统一使用 WebView 的 navigator.userAgent，Node 测试环境仍回退默认 UA。
-  const runtimeUa =
-    typeof navigator !== "undefined" && typeof navigator.userAgent === "string" && navigator.userAgent
-      ? navigator.userAgent
-      : UA_MOBILE;
+  // 使用 Obsidian 官方 Platform API 区分平台；z_c0 是账号登录票据，不绑定设备指纹，
+  // 因此按平台选择常规 UA 即可，不再读取 navigator.userAgent。
+  const runtimeUa = Platform.isMobileApp ? UA_MOBILE : UA_DESKTOP;
 
   // 通道 0（最高优先级）：z_c0 登录票据 → JSON API。
   // z_c0 是账号登录态、不绑设备指纹，跨设备可用且不受「安全验证」SPA 影响；
@@ -1392,11 +1009,6 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
       const zc0Article = await fetchZhihuArticleByZc0(target, zc0, runtimeUa);
       if (zc0Article) return zc0Article;
     }
-    // 降级：旧 __zse_ck 通道（本次保留，待 z_c0 稳定后再移除）
-    const customArticle = await fetchZhihuWithCustomCookie(
-      canonical, customCookie, target, runtimeUa
-    );
-    if (customArticle) return customArticle;
   }
 
   // 首选 WebView fetch 通道：知乎 CORS 放行 app://obsidian.md，且走 Chromium 网络栈，
@@ -1409,74 +1021,21 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
     fetchQueue.push(`https://www.zhihu.com/question/${target.questionId}/answer/${target.id}`);
   }
   let fetchDiagnostics = "fetch=未启用";
-  let fetchSolvedToken = "";
-  let fetchCookie = "";
-  let zseInfo = "";
   let validationTried = false;
   for (const fetchUrl of fetchQueue) {
-    let resp = await requestZhihuViaFetch(fetchUrl, fetchCookie);
+    let resp = await requestZhihuViaFetch(fetchUrl);
     if (!resp) continue;
     fetchDiagnostics = describePage(resp.text, resp.status, target);
     let article = parseResponseHtml(resp.text, resp.finalUrl || fetchUrl, target);
     if (article) return article;
 
-    // 安全验证页含 zse-ck 质询：求解 Cookie 后带 Cookie 重试。
-    // 纯 fetch 不执行页面 JS，只有把 Cookie 主动带上才能通过验证。
-    let challenge = extractZseChallenge(resp.text);
-    // 安全验证 SPA（title=安全验证）不含 zse-ck meta，此前会直接跳过求解。
-    // 主动用 requestUrl 取一次同 URL 的响应体，通常能拿到 403 质询页。
-    if (!challenge && /安全验证|unhuman/i.test(resp.text)) {
-      try {
-        const probe = await requestZhihu(fetchUrl, runtimeUa, fetchCookie, false);
-        challenge = extractZseChallenge(probe.text);
-      } catch {
-        // 探测失败不影响后续通道
-      }
-    }
-    if (challenge && fetchSolvedToken !== challenge.token) {
-      fetchSolvedToken = challenge.token;
-      try {
-        let scriptResp = await requestZhihuViaFetch(challenge.scriptUrl);
-        if (!scriptResp) {
-          scriptResp = await requestZhihu(challenge.scriptUrl, runtimeUa, "", false);
-        }
-        const ck = scriptResp
-          ? await solveZseCookieAsync(
-              scriptResp.text, challenge.token, fetchUrl, runtimeUa, challenge.scriptUrl
-            )
-          : "";
-        if (ck) {
-          zseInfo = `ck=${ck.slice(0, 4)}(WebView)`;
-          fetchCookie = mergeCookies(fetchCookie, `__zse_ck=${ck}`);
-          // 先试 fetch 带 Cookie 头（Obsidian WebView 的 webSecurity 配置可能放行），
-          // Chromium 默认禁止该头，失败再退回 requestUrl。
-          const retryFetch = await requestZhihuViaFetch(fetchUrl, fetchCookie);
-          if (retryFetch) {
-            fetchDiagnostics = describePage(retryFetch.text, retryFetch.status, target);
-            article = parseResponseHtml(retryFetch.text, retryFetch.finalUrl || fetchUrl, target);
-            if (article) return article;
-          }
-          const retry = await requestZhihu(fetchUrl, runtimeUa, fetchCookie, false);
-          fetchDiagnostics = describePage(retry.text, retry.status, target);
-          article = parseResponseHtml(retry.text, retry.finalUrl || fetchUrl, target);
-          if (article) return article;
-        }
-      } catch {
-        // 求解失败则继续走下方 requestUrl 通道
-      }
-    }
-
-    // 安全验证 React SPA（title=安全验证、zse=无）：脚本求解已无质询可用，
-    // 必须让 WebView 真正执行页面 JS 才能通过。隐藏 iframe 执行验证页脚本后重试。
+    // 安全验证 React SPA：让 WebView 真正执行页面 JS，隐藏 iframe 执行后重试。
     if (!validationTried && /安全验证|unhuman/i.test(resp.text)) {
       validationTried = true;
       const validated = await passSecurityValidationViaIframe(
         resp.text, resp.finalUrl || fetchUrl, target
       );
-      if (validated) {
-        zseInfo = "安全验证脚本已执行";
-        return validated;
-      }
+      if (validated) return validated;
     }
   }
 
@@ -1517,12 +1076,10 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
   let html = "";
   let status = 0;
   let lastError = "";
-  let solvedToken = "";
   // 40362 属于服务端风控判定，继续换 UA 重试只会加重限制，立即停止
   let ipBlocked = false;
 
-  // 统一使用 WebView 真实 UA：zse-ck 指纹与请求头必须一致，硬编码 UA 轮换
-  // 会让刚求出的 Cookie 立即失效。仅在无 navigator 的测试环境才用默认 UA。
+  // 按平台使用常规 UA；z_c0 票据不绑定设备指纹。
   for (let round = 0; round < 3 && !ipBlocked; round++) {
     const ua = runtimeUa;
     for (let i = 0; i < queue.length && i < 16; i++) {
@@ -1557,27 +1114,6 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
         const article = parseResponseHtml(html, url, target);
         if (article) return article;
 
-        // zse-ck 质询：同一 token 只求解一次，避免反复求解造成死循环
-        const challenge = extractZseChallenge(html);
-        if (challenge && solvedToken !== challenge.token) {
-          solvedToken = challenge.token;
-          try {
-            const scriptResp = await requestZhihu(challenge.scriptUrl, ua, "", false);
-            const ck = await solveZseCookieAsync(
-              scriptResp.text, challenge.token, url, ua, challenge.scriptUrl
-            );
-            if (ck) {
-              zseInfo = `ck=${ck.slice(0, 4)}(requestUrl)`;
-              cookies = mergeCookies(cookies, `__zse_ck=${ck}`);
-              lastError = "已通过 zse-ck 质询，重试中";
-              continue;
-            }
-            lastError = "无法求解知乎 zse-ck 质询";
-          } catch (e) {
-            lastError = e instanceof Error ? e.message : String(e);
-          }
-        }
-
         // 403 但首次拿到新 Cookie（如 _xsrf）时，同 URL 立刻重试一次
         if (status >= 400 && cookies !== cookiesBefore && attempt === 0) {
           lastError = "已更新站点 Cookie，重试中";
@@ -1605,7 +1141,6 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
   }
 
   const detailBlocked = /40362|请求存在异常|网络环境存在异常/.test(html);
-  const challengeLeft = !!extractZseChallenge(html);
   // 诊断特征：两个错误分支都带上页面关键信息，一次反馈即可定位卡在哪一层
   const diag = describePage(html, status, target);
   // 是否配置了自定义 Cookie 是区分「没设置」与「设置了但失效」的关键，
@@ -1614,22 +1149,20 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
   if (status >= 400 || detailBlocked || /unhuman|安全验证/i.test(html)) {
     const detail = detailBlocked
       ? "浏览器校验已通过，但当前网络 IP 被知乎风控（40362）"
-      : challengeLeft
-        ? "浏览器校验未通过（zse-ck 质询）"
-        : lastError || (status ? `status ${status}` : "未知错误");
-    // 安全验证 SPA（title=安全验证）：插件算出的 Cookie 服务端不认，
-    // 真正可靠的解法是填入真实浏览器导出的 __zse_ck，而不是换网络。
+      : lastError || (status ? `status ${status}` : "未知错误");
+    // 安全验证 SPA（title=安全验证）：可靠解法是填入真实浏览器导出的 z_c0，
+    // 而不是换网络或尝试求解已废弃的 zse-ck 脚本。
     const guide = customCookie
       ? "设置里的知乎 z_c0 可能已失效（登录过期），请重新登录知乎后导出填入；也可在浏览器选中正文后分享到 Obsidian（纯文字剪藏，不依赖知乎接口）。"
       : "请先在设置 → 网页剪藏助手 → 知乎 z_c0 填入账号登录票据 z_c0（设置里有「获取 Cookie」按钮，仅电脑端可用；或运行 tools/zhihu_clip.py --export-cookie；手机端把导出的值粘进来）；也可在浏览器选中正文后分享到 Obsidian 走纯文字剪藏。如浏览器打开原文正常而仅此处失败，基本可判定为缺少有效登录票据，换网络通常无效。";
     throw new Error(
-      `知乎拒绝了当前网络访问（${detail}；诊断:${diag}；自定义Cookie=${cookieState}；${fetchDiagnostics}${zseInfo ? `；${zseInfo}` : ""}）。${guide}`
+      `知乎拒绝了当前网络访问（${detail}；诊断:${diag}；自定义Cookie=${cookieState}；${fetchDiagnostics}）。${guide}`
     );
   }
   const loginHint = /登录知乎|登录\/注册|问答干货一键收藏/.test(html)
     ? "；页面含登录弹窗"
     : "";
   throw new Error(
-    `未获取到知乎正文（${lastError || "页面无 SSR 数据"}；诊断:${diag}；${fetchDiagnostics}${zseInfo ? `；${zseInfo}` : ""}${loginHint}）：该回答可能需要登录、已被删除，或未包含目标内容。若浏览器可打开原文，建议选中正文后分享到 Obsidian（纯文字剪藏）。请回传此诊断信息。`
+    `未获取到知乎正文（${lastError || "页面无 SSR 数据"}；诊断:${diag}；${fetchDiagnostics}${loginHint}）：该回答可能需要登录、已被删除，或未包含目标内容。若浏览器可打开原文，建议选中正文后分享到 Obsidian（纯文字剪藏）。请回传此诊断信息。`
   );
 }

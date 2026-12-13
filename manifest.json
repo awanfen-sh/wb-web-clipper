@@ -1,10 +1,10 @@
 {
   "id": "wb-web-clipper",
   "name": "WB Web Clipper",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "minAppVersion": "1.4.0",
   "description": "将任意网页剪藏为 Markdown 笔记：微信公众号、今日头条、知乎回答/文章/想法/问题页及通用文章，保留排版与图片。支持系统分享、命令面板与协议链接. 抓取网页需要联网.",
-  "author": "wan_fen@163.com，W.F.",
+  "author": "W.F.",
   "authorUrl": "https://github.com/awanfen-sh",
   "isDesktopOnly": false
 }

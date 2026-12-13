@@ -18,7 +18,7 @@
 --export-cookie：抓到正文后不把正文写剪贴板，而是把浏览器会话中的账号登录票据
     z_c0 写入剪贴板（形如 z_c0=2|1:0|10:...），可直接粘进 Obsidian 插件的
     「知乎 z_c0」设置。z_c0 不绑设备指纹，手机端纯 HTTP 即可剪藏（无需执行 JS）。
-    未登录时回退导出旧 __zse_ck（绑定指纹，跨设备可能失效）。
+    未登录时不会导出旧 __zse_ck，请先登录知乎。
 --persist-profile：用 launch_persistent_context 把验证后的会话存在本地目录，
     下次运行免于重复安全验证；目录默认 ~/.wb-web-clipper/zhihu-profile。
 
@@ -223,22 +223,20 @@ def parse_dom(page: "Any", target_id: str) -> dict | None:
 
 
 def extract_zc0(context: "Any") -> tuple:
-    """从浏览器会话取账号登录票据 z_c0（优先），未登录时回退旧 __zse_ck。
+    """从浏览器会话取账号登录票据 z_c0。
 
-    返回 (cookie_header, label)。z_c0 不绑设备指纹，可跨设备复用；
-    __zse_ck 绑定生成端指纹，仅在用户未登录时作为兜底。
+    返回 (cookie_header, label)。z_c0 不绑设备指纹，可跨设备复用。
     """
     try:
         cookies = context.cookies()
     except Exception:
         return "", ""
-    for name, label in (("z_c0", "z_c0"), ("__zse_ck", "__zse_ck")):
-        for c in cookies:
-            try:
-                if c.get("name") == name and c.get("value"):
-                    return name + "=" + c["value"], label
-            except Exception:
-                continue
+    for c in cookies:
+        try:
+            if c.get("name") == "z_c0" and c.get("value"):
+                return "z_c0=" + c["value"], "z_c0"
+        except Exception:
+            continue
     return "", ""
 
 
@@ -483,17 +481,11 @@ def main() -> int:
                 cookie_header, label = extract_zc0(context)
                 if not cookie_header:
                     print(
-                        "[警告] 未从浏览器会话中找到 z_c0 或 __zse_ck。请先在浏览器登录知乎，"
+                        "[警告] 未从浏览器会话中找到 z_c0。请先在浏览器登录知乎，"
                         "并确认能正常打开这篇回答后重试。",
                         file=sys.stderr,
                     )
                     return 1
-                if label == "__zse_ck":
-                    print(
-                        "[提示] 浏览器未登录，已回退导出 __zse_ck（绑定设备指纹，跨设备可能失效）。"
-                        "建议先在浏览器登录知乎后重新导出 z_c0。",
-                        file=sys.stderr,
-                    )
                 if not args.no_copy:
                     ok = write_clipboard(cookie_header)
                     if ok:

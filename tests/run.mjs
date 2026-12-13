@@ -1284,9 +1284,6 @@ const {
   parseZhihuPage,
   fetchZhihuArticle,
   extractZhihuInitialData,
-  extractZseChallenge,
-  solveZseCookie,
-  solveZseCookieAsync,
   canonicalUrlFromHtml,
   extractZhihuAnswerFromDom,
 } = await loadTsWithObsidianStub("zhihu", { tag: "zhihu" });
@@ -1508,25 +1505,6 @@ check("window.__INITIAL_STATE__ 赋值形式的 SSR 也能解析", () => {
   );
   assert.ok(article?.markdown.includes("初始状态赋值正文"));
 });
-check("zse-ck 质询页解析出 token 与脚本地址", () => {
-  const challengeHtml =
-    `<html><head><meta id="zh-zse-ck" charset="UTF-8" content="TOKEN123">` +
-    `<script src="https://static.zhihu.com/zse-ck/v4/test.js"></script></head></html>`;
-  const challenge = extractZseChallenge(challengeHtml);
-  assert.equal(challenge?.token, "TOKEN123");
-  assert.equal(challenge?.scriptUrl, "https://static.zhihu.com/zse-ck/v4/test.js");
-});
-check("本地求解 zse-ck Cookie", () => {
-  assert.equal(solveZseCookie('var __g = { ck: "TESTCK" };', "TOKEN123", "https://www.zhihu.com/answer/1"), "TESTCK-TOKEN123");
-  assert.equal(solveZseCookie("broken(", "TOKEN123", "https://www.zhihu.com/answer/1"), "");
-});
-await checkAsync("异步 zse-ck 求解在无 WebView 环境回退替身", async () => {
-  assert.equal(
-    await solveZseCookieAsync('var __g = { ck: "ASYNCCK" };', "TOKEN123", "https://www.zhihu.com/answer/1"),
-    "ASYNCCK-TOKEN123"
-  );
-  assert.equal(await solveZseCookieAsync("broken(", "TOKEN123", "https://www.zhihu.com/answer/1"), "");
-});
 check("canonical 只接受与目标一致的知乎链接", () => {
   const html = `<link rel="canonical" href="https://www.zhihu.com/question/2067224625583494453/answer/2111727937175151177">`;
   assert.equal(
@@ -1534,86 +1512,6 @@ check("canonical 只接受与目标一致的知乎链接", () => {
     "https://www.zhihu.com/question/2067224625583494453/answer/2111727937175151177"
   );
   assert.equal(canonicalUrlFromHtml(html, { kind: "answer", id: "999" }), "");
-});
-
-const challengeAnswerHtml =
-  `<html><head><meta id="zh-zse-ck" content="TOKEN123">` +
-  `<script src="https://static.zhihu.com/zse-ck/v4/test.js"></script></head><body>challenge</body></html>`;
-globalThis.__zseCookieSeen = false;
-const { fetchZhihuArticle: fetchZhihuChallenge } = await loadTsWithObsidianStub("zhihu", {
-  tag: "zhihu-challenge",
-  requestUrlCode:
-    `let n = 0;\n` +
-    `export const requestUrl = async ({url, headers}) => {\n` +
-    `  if (url === "https://www.zhihu.com/") return {status:200, text:"", headers:{}};\n` +
-    `  if (url.includes("/zse-ck/")) return {status:200, text:'var __g = { ck: "TESTCK" };', headers:{}};\n` +
-    `  if (String(headers.Cookie || "").includes("__zse_ck=TESTCK-TOKEN123")) globalThis.__zseCookieSeen = true;\n` +
-    `  n += 1;\n` +
-    `  if (n === 1) return {status:403, text:${JSON.stringify(challengeAnswerHtml)}, headers:{"set-cookie":"_xsrf=xyz; path=/"}};\n` +
-    `  return {status:200, text:${JSON.stringify(zhihuHtml)}, headers:{}};\n` +
-    `};\n`,
-});
-await checkAsync("zse-ck 质询页本地求解 Cookie 后重试成功", async () => {
-  const article = await fetchZhihuChallenge(
-    "https://www.zhihu.com/answer/2111727937175151177"
-  );
-  assert.ok(article.markdown.includes("知乎正文**加粗**段落"));
-  assert.equal(globalThis.__zseCookieSeen, true, "重试请求应带上求得的 __zse_ck Cookie");
-});
-
-// zse-ck 指纹必须和请求头 UA 一致：真机统一使用 navigator.userAgent
-globalThis.__zseRuntimeUaSeen = "";
-const { fetchZhihuArticle: fetchZhihuRuntimeUa } = await loadTsWithObsidianStub("zhihu", {
-  tag: "zhihu-runtime-ua",
-  requestUrlCode:
-    `let n = 0;\n` +
-    `export const requestUrl = async ({url, headers}) => {\n` +
-    `  if (url === "https://www.zhihu.com/") return {status:200, text:"", headers:{}};\n` +
-    `  globalThis.__zseRuntimeUaSeen = String(headers["User-Agent"] || "");\n` +
-    `  if (url.includes("/zse-ck/")) return {status:200, text:'var __g = { ck: "UACK" };', headers:{}};\n` +
-    `  n += 1;\n` +
-    `  if (n === 1) return {status:403, text:${JSON.stringify(challengeAnswerHtml)}, headers:{}};\n` +
-    `  return {status:200, text:${JSON.stringify(zhihuHtml)}, headers:{}};\n` +
-    `};\n`,
-});
-await checkAsync("知乎请求头使用 WebView 真实 UA（与 zse-ck 指纹一致）", async () => {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, "userAgent");
-  Object.defineProperty(globalThis.navigator, "userAgent", {
-    configurable: true, value: "TestWebView/1.0",
-  });
-  try {
-    await fetchZhihuRuntimeUa("https://www.zhihu.com/answer/2111727937175151177");
-    assert.equal(globalThis.__zseRuntimeUaSeen, "TestWebView/1.0");
-  } finally {
-    if (descriptor) Object.defineProperty(globalThis.navigator, "userAgent", descriptor);
-  }
-});
-
-// 模拟 Obsidian 真实行为：4xx 默认抛异常（不带响应体），只有 throw:false 才返回
-globalThis.__zseRealThrowSeen = false;
-const realisticChallengeHtml =
-  `<html><head><meta id="zh-zse-ck" content="REALTOKEN">` +
-  `<script src="https://static.zhihu.com/zse-ck/v4/real.js"></script></head><body>challenge</body></html>`;
-const { fetchZhihuArticle: fetchZhihuRealThrow } = await loadTsWithObsidianStub("zhihu", {
-  tag: "zhihu-real-throw",
-  requestUrlCode:
-    `let n = 0;\n` +
-    `export const requestUrl = async ({url, headers, throw: shouldThrow}) => {\n` +
-    `  if (url === "https://www.zhihu.com/") return {status:200, text:"", headers:{}};\n` +
-    `  if (url.includes("/zse-ck/")) return {status:200, text:'var __g = { ck: "REALCK" };', headers:{}};\n` +
-    `  if (shouldThrow !== false) throw new Error("Request failed, status 403");\n` +
-    `  if (String(headers.Cookie || "").includes("__zse_ck=REALCK-REALTOKEN")) globalThis.__zseRealThrowSeen = true;\n` +
-    `  n += 1;\n` +
-    `  if (n === 1) return {status:403, text:${JSON.stringify(realisticChallengeHtml)}, headers:{"set-cookie":"_xsrf=xyz"}};\n` +
-    `  return {status:200, text:${JSON.stringify(zhihuHtml)}, headers:{}};\n` +
-    `};\n`,
-});
-await checkAsync("403 抛异常环境下仍读到质询页并重试成功", async () => {
-  const article = await fetchZhihuRealThrow(
-    "https://www.zhihu.com/answer/2111727937175151177"
-  );
-  assert.ok(article.markdown.includes("知乎正文**加粗**段落"));
-  assert.equal(globalThis.__zseRealThrowSeen, true, "重试必须带上求得的 Cookie");
 });
 
 const zhihuHtmlWithCanonical =
@@ -1925,7 +1823,7 @@ check("隐藏分享菜单开启：识别到文章链接 → 自动普通剪藏�
   assert.equal(clipped.length, 1, "应自动执行一次剪藏");
   assert.match(clipped[0].t, /zhihu\.com\/answer/);
   assert.equal(clipped[0].dl, false, "自动执行普通项，不强制下载图片");
-  assert.equal(menu.style.display, "none", "菜单应被隐藏");
+  assert.match(menu.className || "", /wbwc-share-menu-hidden/, "菜单应被隐藏");
   assert.equal(menu.querySelector(".toutiao-clipper-share-action"), null, "自动模式无需再注入按钮");
   injector.stop();
 });
@@ -1936,7 +1834,7 @@ check("隐藏分享菜单开启但识别不出文章 → 保留菜单供手动�
   const injector = new ShareMenuInjector({ hideShareMenu: true }, (t, dl) => clipped.push({ t, dl }));
   injector.start();
   assert.equal(clipped.length, 0, "非文章内容不应自动剪藏");
-  assert.notEqual(menu.style.display, "none", "菜单应保持可见");
+  assert.doesNotMatch(menu.className || "", /wbwc-share-menu-hidden/, "菜单应保持可见");
   assert.ok(menu.querySelector(".toutiao-clipper-share-action"), "仍应注入按钮供手动选择");
   injector.stop();
 });
@@ -1954,7 +1852,7 @@ check("隐藏分享菜单开关实时读取设置，无需重建注入器", () =
   globalThis.activeDocument = second.doc;
   injector.start();
   assert.equal(clipped.length, 1, "开启后同一个注入器应自动执行");
-  assert.equal(second.menu.style.display, "none");
+  assert.match(second.menu.className || "", /wbwc-share-menu-hidden/);
   injector.stop();
 });
 
@@ -2227,19 +2125,12 @@ await checkAsync("WebView fetch 通道直接拿到正文且带 credentials", asy
 delete globalThis.window;
 globalThis.fetch = async () => { throw new Error("fetch 不可用"); };
 
-// 自定义知乎 Cookie 优先通道（v0.0.12 核心：跨设备复用 Chrome 验证后的 __zse_ck）
-console.log("\n[14] 自定义知乎 Cookie 优先通道");
+// 知乎 Cookie 规范化：只接受 z_c0 登录票据
+console.log("\n[14] 知乎 Cookie 规范化（z_c0 only）");
 const { normalizeZhihuCookie, extractZc0 } = await loadTsWithObsidianStub("zhihu", { tag: "zhihu-cookie-norm" });
-check("normalizeZhihuCookie：裸值补成 __zse_ck=", () => {
-  assert.equal(normalizeZhihuCookie("005_ABC"), "__zse_ck=005_ABC");
-});
-check("normalizeZhihuCookie：裸值含 = 时仍补前缀（真机导出的 ck 含多个 =）", () => {
-  const rawCk = "005_wKObOfmSHoxxbc=FPh7eAR1Y61=V3Lf8dPVxrOA=2ouUbxkanOQG";
-  assert.equal(normalizeZhihuCookie(rawCk), `__zse_ck=${rawCk}`);
-});
-check("normalizeZhihuCookie：完整 Cookie 头原样保留", () => {
-  const header = "__zse_ck=005_ABC; d_c0=xyz";
-  assert.equal(normalizeZhihuCookie(header), header);
+check("normalizeZhihuCookie：旧 __zse_ck 值不再接受", () => {
+  assert.equal(normalizeZhihuCookie("005_ABC"), "");
+  assert.equal(normalizeZhihuCookie("__zse_ck=005_ABC; d_c0=xyz"), "");
 });
 check("normalizeZhihuCookie：空值返回空", () => {
   assert.equal(normalizeZhihuCookie(""), "");
@@ -2325,64 +2216,13 @@ const { fetchZhihuArticle: fetchZhihuZc0Fallback } = await loadTsWithObsidianStu
     `  return {status:200, text:${JSON.stringify(zhihuHtml)}, headers:{}};\n` +
     `};\n`,
 });
-await checkAsync("z_c0 失效时降级旧通道仍拿到正文（本次不删旧逻辑）", async () => {
+await checkAsync("z_c0 失效时回落默认通道仍拿到正文", async () => {
   const article = await fetchZhihuZc0Fallback(
     "https://www.zhihu.com/question/2067224625583494453/answer/2111727937175151177",
     `z_c0=EXPIRED`
   );
   assert.equal(globalThis.__zc0FallbackApiTried, true, "应先尝试 z_c0 API");
   assert.ok(article.markdown.includes("知乎正文**加粗**段落"), "降级后应从 SSR 拿到正文");
-});
-
-// 带自定义 Cookie 时：requestUrl 首次请求就带上它，直接从 SSR 拿到正文，不再走验证/求解
-globalThis.__customCookieSeen = "";
-globalThis.__customHeadersSeen = {};
-const { fetchZhihuArticle: fetchZhihuWithCookie } = await loadTsWithObsidianStub("zhihu", {
-  tag: "zhihu-custom-cookie",
-  requestUrlCode:
-    `export const requestUrl = async ({url, headers}) => {\n` +
-    `  if (url === "https://www.zhihu.com/") return {status:200, text:"", headers:{}};\n` +
-    `  globalThis.__customCookieSeen = String(headers.Cookie || "");\n` +
-    `  globalThis.__customHeadersSeen = headers;\n` +
-    `  return {status:200, text:${JSON.stringify(zhihuHtml)}, headers:{}};\n` +
-    `};\n`,
-});
-await checkAsync("自定义 Cookie 直接抓 SSR 正文，且请求带上该 Cookie", async () => {
-  const article = await fetchZhihuWithCookie(
-    "https://www.zhihu.com/question/2067224625583494453/answer/2111727937175151177",
-    "__zse_ck=005_REALCOOKIE"
-  );
-  assert.ok(article.markdown.includes("知乎正文**加粗**段落"));
-  assert.match(globalThis.__customCookieSeen, /__zse_ck=005_REALCOOKIE/);
-});
-check("自定义 Cookie 通道不带 sec-ch-ua-platform（与 Cookie 平台指纹冲突会导致验证页）", () => {
-  const h = globalThis.__customHeadersSeen || {};
-  const platform = h["sec-ch-ua-platform"];
-  assert.equal(platform, undefined, `不应发送 sec-ch-ua-platform，实际=${platform}`);
-  assert.ok(h["User-Agent"], "其它浏览器头应保留");
-});
-// 带过期 Cookie 时：首请求返回验证页（无正文），默认通道请求返回正常正文
-const { fetchZhihuArticle: fetchZhihuStaleCookie } = await loadTsWithObsidianStub("zhihu", {
-  tag: "zhihu-stale-cookie",
-  requestUrlCode:
-    `let n = 0;\n` +
-    `export const requestUrl = async ({url, headers}) => {\n` +
-    `  if (url === "https://www.zhihu.com/") return {status:200, text:"", headers:{}};\n` +
-    `  n += 1;\n` +
-    `  const ck = String(headers.Cookie || "");\n` +
-    `  if (ck.includes("005_STALE") && n === 1) {\n` +
-    `    return {status:200, text:'<title>安全验证</title><html>验证页</html>', headers:{}};\n` +
-    `  }\n` +
-    `  return {status:200, text:${JSON.stringify(zhihuHtml)}, headers:{}};\n` +
-    `};\n`,
-});
-await checkAsync("自定义 Cookie 失效时回落默认通道仍能拿到正文", async () => {
-  const art = await fetchZhihuStaleCookie(
-    "https://www.zhihu.com/question/2067224625583494453/answer/2111727937175151177",
-    "005_STALE"
-  );
-  assert.ok(art && art.markdown, "自定义 Cookie 失败后应回落并拿到正文");
-  assert.ok(art.markdown.includes("知乎正文**加粗**段落"));
 });
 
 // pin 端到端：/pin/{id} 走 Cookie 通道，请求的 URL 必须是 /pin/ 而非 /p/
@@ -2583,7 +2423,7 @@ fs.writeFileSync(imageMenuStub,
 );
 const zhihuCookieStub = path.join(buildDir, "zhihu_cookie_stub_main.mjs");
 fs.writeFileSync(zhihuCookieStub,
-  "export const fetchZhihuCookieViaWebviewer = async () => { globalThis.__cookieCmdRan=true; if (globalThis.__cookieThrow) throw new Error('内部 API 不可用'); if (globalThis.__cookieResult) return globalThis.__cookieResult; return {ok:true, cookie:'__zse_ck=005_TEST', message:'已获取'}; };\n"
+  "export const fetchZhihuCookieViaWebviewer = async () => { globalThis.__cookieCmdRan=true; if (globalThis.__cookieThrow) throw new Error('内部 API 不可用'); if (globalThis.__cookieResult) return globalThis.__cookieResult; return {ok:true, cookie:'z_c0=005_TEST', message:'已获取'}; };\n"
 );
 const mainResult = await esbuild.build({
   entryPoints: [path.join(root, "main.ts")],
@@ -2824,7 +2664,7 @@ await checkAsync("当前笔记无网络图片 → 提示且不弹窗", async () 
 check("注册了「下载当前笔记中的图片」命令", () => {
   const cmd = globalThis.__commands.find((c) => c.id === "download-current-note-images");
   assert.ok(cmd, "应注册 download-current-note-images 命令");
-  assert.equal(cmd.name, "WB Web Clipper: 下载当前笔记中的图片");
+  assert.equal(cmd.name, "下载当前笔记中的图片");
   assert.equal(cmd.checkCallback(true), true, "有 markdown 笔记时命令可用");
 });
 await checkAsync("命令面板「输入链接」入口仍可剪藏网址", async () => {
@@ -2873,7 +2713,7 @@ await checkAsync("注册了「知乎：获取 Cookie」命令，点击后先弹�
   globalThis.__notices.length = 0;
   await cmd.callback();
   assert.equal(globalThis.__cookieCmdRan, true, "应调用 Cookie 获取逻辑");
-  assert.equal(plugin.settings.zhihuCookie, "__zse_ck=005_TEST", "应把 Cookie 写入设置");
+  assert.equal(plugin.settings.zhihuCookie, "z_c0=005_TEST", "应把 Cookie 写入设置");
   assert.ok(globalThis.__notices[0].includes("正在获取知乎 z_c0"), "命令应立即弹出正在获取提示");
   assert.ok(globalThis.__notices.some((n) => /已获取/.test(n)), "成功后应弹结果提示");
 });
@@ -3194,7 +3034,7 @@ await checkAsync("标准 API 与 Capacitor 都失败 → 返回空串", async ()
   }
 
   await checkAsync("getWebContentsId 遇到 dom-ready 时机错误 → 重试直到成功后拿到 Cookie", async () => {
-    mockRemote([{ name: "__zse_ck", value: "005_RETRY_OK" }]);
+    mockRemote([{ name: "z_c0", value: "005_RETRY_OK" }]);
     let calls = 0;
     const app = makeApp(() => {
       calls += 1;
@@ -3203,7 +3043,7 @@ await checkAsync("标准 API 与 Capacitor 都失败 → 返回空串", async ()
     });
     const res = await fetchZhihuCookieViaWebviewer(app);
     assert.equal(res.ok, true, "重试后应成功拿到 Cookie");
-    assert.equal(res.cookie, "__zse_ck=005_RETRY_OK");
+    assert.equal(res.cookie, "z_c0=005_RETRY_OK");
     assert.equal(calls, 4, "应在第 4 次调用成功（前 3 次时机错误重试）");
   });
 
@@ -3221,7 +3061,7 @@ await checkAsync("标准 API 与 Capacitor 都失败 → 返回空串", async ()
   });
 
   await checkAsync("getWebContentsId 持续 dom-ready 错误但最终就绪 → 不误判为失败", async () => {
-    mockRemote([{ name: "__zse_ck", value: "005_LATE" }]);
+    mockRemote([{ name: "z_c0", value: "005_LATE" }]);
     let calls = 0;
     const app = makeApp(() => {
       calls += 1;

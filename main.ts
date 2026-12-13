@@ -34,11 +34,8 @@ class UrlInputModal extends Modal {
     });
 
     const row = contentEl.createDiv({ cls: "wbwc-setting-row" });
-    const input = row.createEl("input", { type: "text" });
+    const input = row.createEl("input", { type: "text", cls: "wbwc-url-input" });
     input.placeholder = "https://www.zhihu.com/answer/...";
-    // flex:1 + min-width:0：长链接输入时不会把「剪藏」按钮挤出弹窗
-    input.style.flex = "1";
-    input.style.minWidth = "0";
     input.focus();
 
     const btn = row.createEl("button", { text: "剪藏" });
@@ -241,7 +238,7 @@ export default class ToutiaoClipperPlugin extends Plugin {
 
     this.addCommand({
       id: "download-current-note-images",
-      name: "WB Web Clipper: 下载当前笔记中的图片",
+      name: "下载当前笔记中的图片",
       checkCallback: (checking: boolean) => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") return false;

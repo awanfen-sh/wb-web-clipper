@@ -25,7 +25,7 @@ export interface ToutiaoClipperSettings {
   /**
    * 知乎登录票据 z_c0（浏览器登录后导出，安卓端复用）。
    * z_c0 是账号登录态、不绑设备指纹，可跨设备使用，是绕开新版安全验证的核心通道。
-   * 可填裸值、z_c0=... 或整段 Cookie（自动挑出 z_c0）；旧 __zse_ck 仍兼容降级。
+   * 可填裸值、z_c0=... 或整段 Cookie（自动挑出 z_c0）。
    */
   zhihuCookie: string;
 }
@@ -252,14 +252,14 @@ export class ToutiaoClipperSettingTab extends PluginSettingTab {
           .setPlaceholder("2|1:0|10:...|4:z_c0|92:Mi4x...（可粘贴整段 Cookie）")
           .setValue(this.plugin.settings.zhihuCookie || "")
           .onChange(async (v) => {
-            // 粘贴整段 Cookie 时自动挑出 z_c0；挑不到时保留原文（兼容旧 __zse_ck）
+            // 粘贴整段 Cookie 时自动挑出 z_c0
             const extracted = extractZc0(v);
             this.plugin.settings.zhihuCookie = extracted ? `z_c0=${extracted}` : v.trim();
             await this.plugin.saveSettings();
           });
         // Cookie 较长，多行显示方便查看与粘贴
         text.inputEl.rows = 5;
-        text.inputEl.style.width = "100%";
+        text.inputEl.className = "wbwc-cookie-input";
       });
   }
 }

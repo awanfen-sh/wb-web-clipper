@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.9**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.10**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,14 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.10**（2026-12-13）：**社区自动审核合规修复**，移除旧 `__zse_ck` 求解通道，只保留 `z_c0` 登录票据与 SSR/API 兜底。
+  - 改动文件：`manifest.json`、`main.ts`、`src/zhihu.ts`、`src/zhihu-cookie.ts`、`src/settings.ts`、`src/share-menu.ts`、`styles.css`、`tools/zhihu_clip.py`、`tests/run.mjs`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
+  - 审核 Error 修复：`manifest.author` 去掉邮箱，仅保留 `W.F.`；移除知乎 zse-ck 脚本求解（`new Function`/`eval`/`navigator` 指纹读取）及 `__zse_ck` Cookie 通道，改由 Obsidian `Platform` API 选择 UA；静态 style 写入改 CSS class（`.wbwc-url-input`、`.wbwc-cookie-input`、`.wbwc-share-menu-hidden`）；命令名去掉插件名前缀；移除未使用 `builtin-modules` 依赖。
+  - Cookie 流程：`src/zhihu-cookie.ts`、`tools/zhihu_clip.py` 不再回退 `__zse_ck`，未登录时明确提示登录知乎后导出 `z_c0`；用户已填的旧值不再作为有效票据使用。
+  - 文档变更：`README.md` 增加英文简介以满足社区目录英文描述要求，版本/包名同步 v1.0.10；`使用手册.md` 版本头同步；第九节新增本条；版本文件升 v1.0.10。
+  - 验证：`npm run build` 通过；`npm test` **246 项全通过**（删除旧 zse 求解/自定义 Cookie 相关测试，新增 z_c0-only 规范化断言）。
+  - 说明：Release 需新建 tag `1.0.10`，上传 `main.js`、`manifest.json`、`styles.css` 与 `wb-web-clipper-v1.0.10.zip`；社区后台点 `Check for new releases` 重新审核。
 
 - **v1.0.9**（2026-12-13）：**社区上架合规微调**。
   - 改动文件：`manifest.json`、`main.ts`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、版本文件。

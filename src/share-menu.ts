@@ -115,7 +115,7 @@ export class ShareMenuInjector {
     // MutationObserver 回调在 DOM 插入后、下一帧绘制前运行，先隐藏再关闭菜单可避免闪现。
     // 识别不出文章时保留菜单，让用户仍可用「插入文本至文件」等原生选项。
     if (this.settings.hideShareMenu && isSupportedShare(sharedText)) {
-      menu.style.display = "none";
+      menu.className = `${menu.className || ""} wbwc-share-menu-hidden`.trim();
       this.dismiss(menu);
       this.onClip(sharedText, false);
       return;

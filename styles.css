@@ -9,6 +9,19 @@
   gap: 8px;
   align-items: center;
 }
+/* 长链接输入框占满剩余宽度，避免把「剪藏」按钮挤出弹窗 */
+.wbwc-url-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 知乎 Cookie 输入框：保留多行，宽度占满设置项 */
+.wbwc-cookie-input {
+  width: 100%;
+}
+/* 识别到分享文章时先隐藏原生菜单，避免闪现 */
+.wbwc-share-menu-hidden {
+  display: none;
+}
 .wbwc-image-list {
   max-height: 45vh;
   overflow-y: auto;
