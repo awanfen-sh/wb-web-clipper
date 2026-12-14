@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.11**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.12**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,14 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.12**（2026-12-14）：**微头条正文段落空行修复**。
+  - 改动文件：`src/fetcher.ts`、`tests/run.mjs`、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
+  - 根因：微头条接口返回的 `content` 用**单个 `\n`** 分段、`rich_content` 用**单个 `<br>`** 分段（`2026-12-14` 实测 `https://www.toutiao.com/w/1884423426332684/` 共 9 段、双换行 0 个）；而 `plainTextToHtml()` 按 `\n{2,}` 分段、`inline()` 把 `<br>` 转成段内硬换行 `  \n`，最终 Markdown 段落间没有空行，读起来是一整块。
+  - 修复：`fetcher.ts` 新增 `richTextToParagraphs()`，微头条分支在 `rich_content` 无 `<p>` 时按 `<br>` 切段、去空段后包成 `<p>`，复用 `htmlToMarkdown()` 现有段落规则产出段间 `\n\n`；已有 `<p>` 的内容原样返回避免二次嵌套；`plainTextToHtml()` 分段符改为 `/\n+/` 覆盖单换行兜底。不改 `converter.ts` 全局 `<br>` 规则，避免影响其它站点、列表与表格。
+  - 文档变更：README / 使用手册 / history 版本头与 zip 名同步 v1.0.12，第九节新增本条，版本文件升 v1.0.12。
+  - 验证：`npm run build` 通过；`npm test` **254 项全通过**（新增/改写 4 项微头条回归：单 `<br>` 9 段产空行、已有 `<p>` 不二次包裹、连续空 `<br>` 过滤、单 `\n` 纯文本兜底）。
+  - 说明：Release 需新建 tag `1.0.12`，上传 `main.js`、`manifest.json`、`styles.css` 与 `wb-web-clipper-v1.0.12.zip`；社区后台点 `Check for new releases` 重新审核。
 
 - **v1.0.11**（2026-12-13）：**补 `<pre>` 代码块支持 + 重建规范 lock**。
   - 改动文件：`src/converter.ts`、`tests/run.mjs`、`package-lock.json`、`manifest.json`、`package.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。

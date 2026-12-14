@@ -204,8 +204,9 @@ export async function resolveArticleId(input: string): Promise<string> {
 }
 
 /**
- * 微头条 content 是纯文本（段落以 \n\n 分隔），转成 HTML 段落交给统一转换器。
- * 先做 HTML 转义，避免正文里的尖括号被当成标签吃掉。
+ * 微头条 content 是纯文本，实测段落用单个 \n 分隔（不是 \n\n）。
+ * 先做 HTML 转义，再把每个换行当段落边界转成 <p>，
+ * 由 htmlToMarkdown 现有的段落规则产出段间空行（\n\n）。
  */
 function plainTextToHtml(text: string): string {
   const escaped = text
@@ -213,8 +214,26 @@ function plainTextToHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
   return escaped
-    .split(/\n{2,}/)
-    .map((para) => `<p>${para.trim().replace(/\n/g, "<br>")}</p>`)
+    .split(/\n+/)
+    .map((para) => para.trim())
+    .filter(Boolean)
+    .map((para) => `<p>${para}</p>`)
+    .join("");
+}
+
+/**
+ * 微头条 rich_content 用 <br> 表示段落分隔（实测各段之间都是单个 <br>，没有 <p>）。
+ * 若直接交给统一转换器，<br> 只会变成段内硬换行，产出没有空行的一大段。
+ * 这里把 <br> 切成独立 <p>，复用段落规则产出段间空行；
+ * 已含 <p> 的内容保持原样，避免二次嵌套。
+ */
+function richTextToParagraphs(html: string): string {
+  if (/<p\b/i.test(html)) return html;
+  return html
+    .split(/<br\s*\/?>/i)
+    .map((para) => para.trim())
+    .filter(Boolean)
+    .map((para) => `<p>${para}</p>`)
     .join("");
 }
 
@@ -222,7 +241,8 @@ function plainTextToHtml(text: string): string {
  * 从 article 对象的多个可能字段中取正文 HTML。
  * - 普通图文：content / article_text / content_html / abstract
  * - 微头条（biz_tag=微头条，短链落地页 /w/{id}/）：正文在 thread.thread_base，
- *   rich_content 带 <br> 分段优先，content 为纯文本时转成 <p>。
+ *   rich_content 带 <br> 分段优先（转成 <p> 以便产出段间空行），
+ *   content 为纯文本（单 \n 分段）时转成 <p>。
  */
 export function pickArticleHtml(article: ToutiaoArticle | undefined): string {
   if (!article) return "";
@@ -230,7 +250,7 @@ export function pickArticleHtml(article: ToutiaoArticle | undefined): string {
   const tb = article.thread?.thread_base;
   if (tb) {
     if (typeof tb.rich_content === "string" && tb.rich_content.trim()) {
-      return tb.rich_content;
+      return richTextToParagraphs(tb.rich_content);
     }
     if (typeof tb.content === "string" && tb.content.trim()) {
       return plainTextToHtml(tb.content);

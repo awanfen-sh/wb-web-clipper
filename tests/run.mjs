@@ -444,13 +444,35 @@ check("微头条 canonical 提取 ID", () =>
     extractArticleIdFromHtml('<link rel="canonical" href="https://www.toutiao.com/w/1883228810177539/">'),
     "1883228810177539"
   ));
-check("微头条优先使用 rich_content", () => {
+check("微头条优先使用 rich_content，<br> 转成 <p> 分段", () => {
   const got = pickArticleHtml(weitoutiaoInfo.data);
-  assert.ok(got.includes("<br><br>"));
+  assert.ok(!got.includes("<br"), "rich_content 的 <br> 应全部转成段落");
+  assert.ok(got.startsWith("<p>"));
+  assert.ok(got.includes("</p><p>"));
 });
-check("微头条纯文本 content 转 <p> 且转义尖括号", () => {
+check("微头条单 <br> 分段产出段间空行（真实 9 段场景）", () => {
+  const paragraphs = Array.from({ length: 9 }, (_, i) => `第${i + 1}段正文。`);
   const got = pickArticleHtml({
-    thread: { thread_base: { content: "第一段 <b>安全</b>\n\n第二段内容。" } },
+    thread: { thread_base: { rich_content: paragraphs.join("<br>") } },
+  });
+  const md = htmlToMarkdown(got);
+  assert.equal(md.split(/\n{2,}/).length, 9);
+  assert.ok(md.includes("第1段正文。\n\n第2段正文。"));
+  assert.ok(!md.includes("  \n"), "不应残留段内硬换行");
+});
+check("微头条 rich_content 已有 <p> 时不二次包裹", () => {
+  const html = "<p>第一段</p><p>第二段</p>";
+  assert.equal(pickArticleHtml({ thread: { thread_base: { rich_content: html } } }), html);
+});
+check("微头条连续空 <br> 不产生空段落", () => {
+  const got = pickArticleHtml({
+    thread: { thread_base: { rich_content: "甲<br><br><br>乙" } },
+  });
+  assert.equal(got, "<p>甲</p><p>乙</p>");
+});
+check("微头条纯文本 content 单 \\n 分段并转义尖括号", () => {
+  const got = pickArticleHtml({
+    thread: { thread_base: { content: "第一段 <b>安全</b>\n第二段内容。" } },
   });
   assert.ok(got.includes("&lt;b&gt;安全&lt;/b&gt;"));
   assert.ok(got.includes("</p><p>"));
