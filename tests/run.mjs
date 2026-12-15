@@ -64,7 +64,7 @@ const { buildFrontmatter, buildNoteContent, shouldDownloadImages } = await loadT
 const { pickArticleHtml, extractArticleFromPage, extractTitleFromPage, deriveTitle, formatDateTime, buildAuthor } = await loadTsWithObsidianStub("fetcher");
 const { DEFAULT_SETTINGS, migrateLegacySettings, resolveSaveFolder } = await loadTsWithObsidianStub("settings", { tag: "settings" });
 const { ToutiaoClipperSettingTab: SettingTabForTest } = await loadTsWithObsidianStub("settings", { tag: "settings-ui" });
-const { DonateModal, donateImageSrc } = await loadTsWithObsidianStub("donate-modal", { tag: "donate" });
+const { DonateModal, donateImageSrc, buildQrFilename, dataUriToBytes } = await loadTsWithObsidianStub("donate-modal", { tag: "donate" });
 const { fetchZhihuCookieViaWebviewer } = await loadTsWithObsidianStub("zhihu-cookie", { tag: "zhihu-cookie" });
 const { uniqueCode, imageExtension, buildImageFilename, getAttachmentFolder, resolveImageFolder, clampImageNameLength, truncateImageStem, defaultImageStem, resolveImageStem } = await loadTsWithObsidianStub("images", { tag: "images" });
 
@@ -747,6 +747,119 @@ check("收款码弹窗：展示图片且 src 为内嵌 data URI", () => {
   assert.ok(!html.includes("donate.png"), "不应引用外部 donate.png 文件");
   modal.close();
 });
+check("收款码弹窗：文案含扫码支持与长按保存提示", () => {
+  const app = { vault: { configDir: ".obsidian" } };
+  const modal = new DonateModal(app, "wb-web-clipper");
+  modal.open();
+  const html = JSON.stringify(modal.contentEl);
+  assert.match(html, /如果这款插件对你有帮助，欢迎扫码支持。/);
+  assert.match(html, /长按图片保存到相册。微信扫描二维码即可识别。/);
+  modal.close();
+});
+check("收款码文件名：wb-web-clipper-donate[-N].jpg，不覆盖已有文件", () => {
+  assert.equal(buildQrFilename(), "wb-web-clipper-donate.jpg");
+  assert.equal(buildQrFilename(0), "wb-web-clipper-donate.jpg");
+  assert.equal(buildQrFilename(1), "wb-web-clipper-donate-1.jpg");
+  assert.equal(buildQrFilename(2), "wb-web-clipper-donate-2.jpg");
+  assert.notEqual(buildQrFilename(1), buildQrFilename(2));
+});
+check("收款码 data URI 可解码为原始 JPEG 字节", () => {
+  const bytes = dataUriToBytes(donateImageSrc());
+  assert.equal(bytes[0], 0xff);
+  assert.equal(bytes[1], 0xd8);
+  assert.equal(bytes[bytes.length - 2], 0xff);
+  assert.equal(bytes[bytes.length - 1], 0xd9);
+  assert.ok(bytes.length > 150000, "新收款码应完整（>150KB）");
+});
+
+const {
+  saveDonateImageToAndroidPictures: saveDonateAndroid,
+  shouldThrottleSave,
+  SAVE_THROTTLE_MS,
+} = await loadTsWithObsidianStub(
+  "donate-modal",
+  { tag: "donate-android", stubExtra: "export const Platform = { isAndroidApp: true, isMobileApp: true };\n" }
+);
+const PICTURES_ROOT = "/storage/emulated/0/Pictures";
+const DONATE_SIZE = dataUriToBytes(donateImageSrc()).byteLength;
+// existing: [{ path, size }]；size 缺省用真实收款码大小（表示「已存的是我们自己的图」）
+function mockAndroidWindow(existing = [], writeShouldFail = false, opts = {}) {
+  const calls = [];
+  const files = new Map();
+  const failDirectories = new Set(opts.failDirectories || []);
+  for (const e of existing) {
+    files.set(e.path, e.size === undefined ? DONATE_SIZE : e.size);
+  }
+  const fs = {
+    stat: async ({ path, directory }) => {
+      if (files.has(path)) return { size: files.get(path) };
+      throw new Error("not found");
+    },
+    writeFile: async (o) => {
+      calls.push(o);
+      if (writeShouldFail || failDirectories.has(o.directory)) throw new Error("permission denied");
+      files.set(o.path, DONATE_SIZE);
+      return {};
+    },
+  };
+  globalThis.activeWindow = {
+    Capacitor: { isPluginAvailable: () => true, Plugins: { Filesystem: fs } },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  return calls;
+}
+await checkAsync("安卓收款码用 EXTERNAL_STORAGE 枚举 + 相对路径写 Pictures 根目录", async () => {
+  const calls = mockAndroidWindow([]);
+  const result = await saveDonateAndroid();
+  assert.equal(result.ok, true);
+  assert.equal(result.path, `${PICTURES_ROOT}/wb-web-clipper-donate.jpg`);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "Pictures/wb-web-clipper-donate.jpg");
+  assert.equal(calls[0].data, donateImageSrc().split(",")[1]);
+  assert.equal(calls[0].directory, "EXTERNAL_STORAGE");
+  assert.equal(calls[0].recursive, true);
+  assert.ok(!calls[0].path.includes("/Pictures/wb-web-clipper-donate/"), "不建子目录");
+});
+await checkAsync("已存同一张收款码（size 一致）：不重复写，提示成功并返回该路径", async () => {
+  const calls = mockAndroidWindow([{ path: "Pictures/wb-web-clipper-donate.jpg" }]);
+  const result = await saveDonateAndroid();
+  assert.equal(result.ok, true);
+  assert.equal(result.path, `${PICTURES_ROOT}/wb-web-clipper-donate.jpg`);
+  assert.equal(calls.length, 0, "已存同图不应再次写入");
+});
+await checkAsync("同名但非我方文件（size 不同）：递增 -1，不覆盖", async () => {
+  const calls = mockAndroidWindow([
+    { path: "Pictures/wb-web-clipper-donate.jpg", size: 999 },
+  ]);
+  const result = await saveDonateAndroid();
+  assert.equal(result.ok, true);
+  assert.equal(result.path, `${PICTURES_ROOT}/wb-web-clipper-donate-1.jpg`);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "Pictures/wb-web-clipper-donate-1.jpg");
+});
+await checkAsync("EXTERNAL_STORAGE 枚举失败时回退 EXTERNAL", async () => {
+  const calls = mockAndroidWindow([], false, { failDirectories: ["EXTERNAL_STORAGE"] });
+  const result = await saveDonateAndroid();
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].directory, "EXTERNAL_STORAGE");
+  assert.equal(calls[1].directory, "EXTERNAL");
+});
+await checkAsync("所有枚举都写入失败时直接返回失败", async () => {
+  mockAndroidWindow([], false, {
+    failDirectories: ["EXTERNAL_STORAGE", "EXTERNAL", "DOCUMENTS"],
+  });
+  const result = await saveDonateAndroid();
+  assert.equal(result.ok, false);
+  assert.equal(result.path, undefined);
+});
+check("长按节流：窗口内重复触发被合并为一次", () => {
+  assert.equal(SAVE_THROTTLE_MS, 2000);
+  assert.equal(shouldThrottleSave(1000, 0), false, "首次保存不节流");
+  assert.equal(shouldThrottleSave(2500, 1000), true, "1.5s 内的重复触发被节流");
+  assert.equal(shouldThrottleSave(3000, 1000), false, "2s 后允许再次保存");
+  assert.equal(shouldThrottleSave(1000, 1000), true, "同一时刻视为重复");
+});
 check("旧双空格时间格式迁移为标准格式", () => {
   const old = { ...DEFAULT_SETTINGS, timeFormat: "YYYY-MM-DD  HH:mm" };
   migrateLegacySettings(old);
@@ -1330,6 +1443,9 @@ const {
   extractZhihuInitialData,
   canonicalUrlFromHtml,
   extractZhihuAnswerFromDom,
+  zhihuZc0Request,
+  pinTitleFromBlocks,
+  pinBlocksToHtml,
 } = await loadTsWithObsidianStub("zhihu", { tag: "zhihu" });
 check("js-initialData 解析", () => {
   const data = extractZhihuInitialData(zhihuHtml);
@@ -1390,6 +1506,76 @@ check("想法 pin 正确提取（content 数组图文混排 + 作者从 users �
   assert.ok(article.markdown.includes("这是第二段内容"));
   assert.equal(article.author, "花非花");
   assert.equal(article.publishedAt, 1794849375);
+});
+check("z_c0 专栏文章请求 zhuanlan API 与对应 Referer", () => {
+  const req = zhihuZc0Request({ kind: "article", id: "2102504244372938823" });
+  assert.equal(req.url, "https://zhuanlan.zhihu.com/api/articles/2102504244372938823");
+  assert.equal(req.referer, "https://zhuanlan.zhihu.com/p/2102504244372938823");
+});
+check("z_c0 想法请求 pins API，不带无效 include", () => {
+  const req = zhihuZc0Request({ kind: "pin", id: "2111786557787092605" });
+  assert.equal(req.url, "https://www.zhihu.com/api/v4/pins/2111786557787092605");
+  assert.equal(req.referer, "https://www.zhihu.com/pin/2111786557787092605");
+});
+check("pin 标题：显式 title 优先于正文 | 分割", () => {
+  const title = pinTitleFromBlocks([
+    { type: "text", title: "<p>官方想法标题</p>", content: "<p>这段不应被当标题 | 后面是正文。</p>" },
+  ]);
+  assert.equal(title, "官方想法标题");
+});
+check("pin 标题：无 title 时取竖线前半段", () => {
+  const title = pinTitleFromBlocks([
+    { type: "text", content: "<p>这是真正的标题 | 后面全是正文内容。</p>" },
+  ]);
+  assert.equal(title, "这是真正的标题");
+});
+check("pin 标题：超长时截 30 字并加省略号", () => {
+  const long = "一二三四五六七八九".repeat(5);
+  const title = pinTitleFromBlocks([{ type: "text", content: long }]);
+  assert.equal(Array.from(title).length, 31);
+  assert.ok(title.endsWith("…"));
+});
+check("pin blocks 兼容 original_url 图片与 link 卡片", () => {
+  const html = pinBlocksToHtml([
+    { type: "image", original_url: "https://pic1.zhimg.com/original.jpg" },
+    { type: "link", url: "https://example.com/a", draft_title: "外链标题" },
+  ]);
+  assert.ok(html.includes('data-original="https://pic1.zhimg.com/original.jpg"'));
+  assert.ok(html.includes('<a href="https://example.com/a">外链标题</a>'));
+});
+
+const zhihuZc0Cookie = "2|1:0|10:1796639821|4:z_c0|92:Mi4xVGVzdA==";
+const { fetchZhihuArticle: fetchZhihuArticleZc0 } = await loadTsWithObsidianStub("zhihu", {
+  tag: "zhihu-zc0",
+  requestUrlCode:
+    "export const requestUrl = async ({url, headers}) => {\n" +
+    "  (globalThis.__zc0Urls ||= []).push({url, headers});\n" +
+    `  if (url.includes('/api/articles/')) return {status:200, text:'', json:${JSON.stringify({ title: "专栏真实标题", content: "<p>专栏正文内容</p>", author: { name: "专栏作者" }, created: 1796257670 })}, headers:{}};\n` +
+    `  if (url.includes('/api/v4/pins/')) return {status:200, text:'', json:${JSON.stringify({ content: [{ type: "text", title: "显式的想法标题", content: "<p>正文 | 不该作标题</p>" }, { type: "image", original_url: "https://pic1.zhimg.com/original.jpg" }], author: { name: "想法作者" }, created: 1794849375 })}, headers:{}};\n` +
+    "  return {status:404, text:'', headers:{}};\n" +
+    "};\n",
+});
+await checkAsync("端到端：z_c0 长 ID 专栏文章走 zhuanlan API 取回正文", async () => {
+  globalThis.__zc0Urls = [];
+  const article = await fetchZhihuArticleZc0(
+    "https://zhuanlan.zhihu.com/p/2102504244372938823",
+    zhihuZc0Cookie
+  );
+  assert.equal(article.title, "专栏真实标题");
+  assert.ok(article.markdown.includes("专栏正文内容"));
+  assert.equal(article.sourceUrl, "https://zhuanlan.zhihu.com/p/2102504244372938823");
+  assert.equal(globalThis.__zc0Urls[0].url, "https://zhuanlan.zhihu.com/api/articles/2102504244372938823");
+  assert.equal(globalThis.__zc0Urls[0].headers.Referer, "https://zhuanlan.zhihu.com/p/2102504244372938823");
+});
+await checkAsync("端到端：z_c0 想法解析 blocks 标题与原图", async () => {
+  globalThis.__zc0Urls = [];
+  const article = await fetchZhihuArticleZc0(
+    "https://www.zhihu.com/pin/2111786557787092605",
+    zhihuZc0Cookie
+  );
+  assert.equal(article.title, "显式的想法标题");
+  assert.ok(article.markdown.includes("![](") && article.markdown.includes("original.jpg"));
+  assert.equal(globalThis.__zc0Urls[0].url, "https://www.zhihu.com/api/v4/pins/2111786557787092605");
 });
 check("纯问题页 SSR 聚合解析（问题 + 可见回答列表，v0.0.15 新增）", () => {
   const qData = {

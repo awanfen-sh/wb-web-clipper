@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.12**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.13**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,16 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.13**（2026-12-15）：**捐赠收款码换新 + 长按保存到相册 + 文案更新**。
+  - 改动文件：`src/donate-image-data.ts`、`src/donate-modal.ts`、`styles.css`、`tests/run.mjs`、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
+  - 收款码：内嵌 base64 换成用户新提供的 742x758 JPEG（约 211KB，base64 210KB）；仍为 data URI，桌面/安卓离线可用，不依赖外部文件。
+  - 文案：弹窗图片上方改为「如果这款插件对你有帮助，欢迎扫码支持。」与「长按图片保存到相册。微信扫描二维码即可识别。」两行。
+  - 长按保存：收款码图片绑定移动端 `touchstart` 长按（550ms）与桌面 `contextmenu` 右键，触发保存到系统下载目录（安卓图库通常可扫描到）。文件名 `WB收款码_YYYYMMDD-HHmmss.jpg` 精确到秒，避免覆盖已有文件；保存后屏幕正中弹出 `.wbwc-center-toast` 提示，2.5 秒自动消失。安卓端受 Obsidian 沙箱限制，无法直接写入公共 Pictures 目录，采用 `<a download>` 走系统下载管理器，图库可见。
+  - 文档变更：README / 使用手册 / history 版本头与 zip 名同步 v1.0.13，第九节新增本条，版本文件升 v1.0.13。
+  - 验证：`npm run build` 通过；`npm test` **257 项全通过**（新增 3 项：弹窗新文案、唯一文件名、data URI 解码为 JPEG）。
+  - 说明：本版先本地构建打包交用户实测，收到明确指令后才提交并发布 Release；新建 tag `1.0.13`，上传 `main.js`、`manifest.json`、`styles.css` 与 `wb-web-clipper-v1.0.13.zip`。
+  - 知乎专栏文章实测：用用户提供的有效 `z_c0` 实测 `zhuanlan.zhihu.com/p/2091155355392807766` 与 `p/2115115011802656769`，文章 API 返回 `10003`/403、SSR 页返回 zse-ck 质询，当前架构无法在代码层修复，未改动。
 
 - **v1.0.12**（2026-12-14）：**微头条正文段落空行修复**。
   - 改动文件：`src/fetcher.ts`、`tests/run.mjs`、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。

@@ -159,6 +159,93 @@ function titleFromContent(html: string): string {
   return Array.from(text).slice(0, 60).join("");
 }
 
+/** 把标题里的 HTML 标签与常见实体清掉，并去掉句尾标点 */
+function cleanPinTitle(raw: string): string {
+  const text = String(raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[。！？!?，,、；;：:]+$/, "")
+    .trim();
+  // 想法常用「标题 | 正文」写法：前半段不短于 4 字时视为标题
+  const head = text.split(/\s*[|｜]\s*/)[0].trim();
+  const body = head.length >= 4 ? head : text;
+  const chars = Array.from(body);
+  return chars.length > 30 ? `${chars.slice(0, 30).join("")}…` : body;
+}
+
+/** 从 pin 的 blocks 数组里取标题：显式 title 优先，其次正文首句 */
+export function pinTitleFromBlocks(blocks: unknown[]): string {
+  for (const item of blocks || []) {
+    const rec = asRecord(item);
+    if (!rec || String(rec.type || "") !== "text") continue;
+    const own = firstString(rec, ["title"]);
+    if (own) return cleanPinTitle(own);
+    const content = firstString(rec, ["content", "ownText", "text", "contentHtml", "content_html"]);
+    if (content) return cleanPinTitle(content);
+  }
+  return "";
+}
+
+function escapeHtmlAttr(value: string): string {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * 把知乎想法的 blocks 数组拼成 HTML。
+ * 同时兼容 SSR 的 camelCase 字段与 API 的 snake_case 字段。
+ */
+export function pinBlocksToHtml(blocks: unknown[]): string {
+  const out: string[] = [];
+  for (const item of blocks || []) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const type = String(rec.type || "");
+    if (type === "text") {
+      const content = firstString(rec, [
+        "content", "ownText", "text", "contentHtml", "content_html",
+      ]);
+      if (content) out.push(content);
+    } else if (type === "image") {
+      const src = firstString(rec, [
+        "original_url", "originalUrl", "url", "watermarkUrl",
+      ]);
+      if (src) {
+        const safe = escapeHtmlAttr(src);
+        out.push(`<p><img data-original="${safe}" src="${safe}" alt=""></p>`);
+      }
+    } else if (type === "video") {
+      const poster = firstString(rec, [
+        "thumbnail", "cover_url", "coverUrl", "thumbnailUrl",
+      ]);
+      const link = firstString(rec, ["url", "play_url", "playUrl"]);
+      if (poster) {
+        out.push(`<p><img data-original="${escapeHtmlAttr(poster)}" alt="视频封面"></p>`);
+      }
+      if (link) {
+        out.push(`<p>视频：<a href="${escapeHtmlAttr(link)}">${escapeHtmlAttr(link)}</a></p>`);
+      }
+    } else if (type === "link") {
+      const href = firstString(rec, ["url", "original_url", "originalUrl"]);
+      const label = firstString(rec, ["title", "draft_title", "draftTitle"]) || href;
+      if (href) {
+        out.push(`<p><a href="${escapeHtmlAttr(href)}">${escapeHtmlAttr(label)}</a></p>`);
+      }
+    }
+  }
+  return out.join("\n");
+}
+
 /** <title> 兜底（裸回答页的 SSR 数据可能不含 question.title） */
 export function titleFromHtml(html: string): string {
   const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -195,47 +282,24 @@ export function parseZhihuPage(
   let composedMarkdown = ""; // 问题页（question）：问题详情 + 多条可见回答拼成的 Markdown
 
   if (target.kind === "pin") {
-    // 想法：entities.pins[id].content 是数组，text 项的 content 为 HTML，image 项为图片 URL。
-    // 顺序拼接，保留图文混排；没有标题，取正文首句做标题。
+    // 想法：entities.pins[id].content 是 blocks 数组，text/image/video/link 按原顺序拼接。
+    // 标题优先用 text.title；否则取「标题 | 正文」的前半段或正文首句。
     entity = findEntity(entities.pins, target.id) || findEntityDeep(data, target.id);
     if (!entity) return null;
-    const parts: string[] = [];
     const items = Array.isArray(entity.content)
       ? (entity.content as unknown[])
       : [];
-    for (const item of items) {
-      const rec = asRecord(item);
-      if (!rec) continue;
-      const type = String(rec.type || "");
-      if (type === "text") {
-        const text =
-          firstString(rec, ["content", "ownText", "text"]) ||
-          plainToHtml(firstString(rec, ["contentText", "text"]));
-        if (text) parts.push(htmlToMarkdown(text).trim());
-      } else if (type === "image") {
-        const url =
-          firstString(rec, ["url", "originalUrl", "watermarkUrl"]) || "";
-        if (url) parts.push(`![](${url})`);
-      } else if (type === "video") {
-        const text = firstString(rec, ["title", "description"]);
-        if (text) parts.push(`[视频：${text}]`);
-      }
-    }
-    pinMarkdown = parts.filter(Boolean).join("\n\n");
-    if (!pinMarkdown.trim()) {
-      // 兜底：部分页面只有 contentHtml / excerptTitle
-      const fallback =
-        firstString(entity, ["contentHtml", "excerptTitle", "content_text"]) || "";
-      pinMarkdown = htmlToMarkdown(fallback).trim();
-    }
+    pinMarkdown = htmlToMarkdown(pinBlocksToHtml(items)).trim();
+    const fallback = pinMarkdown
+      ? ""
+      : firstString(entity, ["contentHtml", "excerptTitle", "content_text"]) || "";
+    if (fallback) pinMarkdown = htmlToMarkdown(fallback).trim();
     if (!pinMarkdown.trim()) return null;
-    // 想法无标题：取正文第一句（按句号/问号/感叹号/换行截断，最长 40 字）作标题，
-    // 避免把整段正文塞进文件名。
-    const firstSentence = pinMarkdown
-      .split(/[。！？!?\n]/)[0]
-      .replace(/^[\s>*-]+/, "")
-      .trim();
-    title = (firstSentence ? firstSentence.slice(0, 40) : "") || pageTitle || "知乎想法";
+    title =
+      pinTitleFromBlocks(items) ||
+      (fallback ? cleanPinTitle(fallback) : "") ||
+      pageTitle ||
+      "知乎想法";
   } else if (target.kind === "question") {
     // 纯问题页 /question/{qid}（未指定具体回答）：
     // SSR 的 entities.questions[qid] 有问题本体，entities.answers 只带页面初始
@@ -884,6 +948,36 @@ export function normalizeZhihuCookie(raw: string): string {
 }
 
 /**
+ * z_c0 通道请求地址。
+ * 关键：专栏文章必须用 zhuanlan.zhihu.com/api/articles/{id}，
+ * www.zhihu.com/api/v4/articles/{id} 对长 ID 会返回 10003/403。
+ */
+export function zhihuZc0Request(target: ZhihuTarget): { url: string; referer: string } {
+  if (target.kind === "answer") {
+    const include = [
+      "content", "voteup_count", "comment_count", "created_time", "updated_time",
+      "author.name", "author.headline", "question.title", "question.id",
+    ].join(",");
+    return {
+      url: `https://www.zhihu.com/api/v4/answers/${target.id}?include=${include}`,
+      referer: target.questionId
+        ? `https://www.zhihu.com/question/${target.questionId}`
+        : "https://www.zhihu.com/",
+    };
+  }
+  if (target.kind === "pin") {
+    return {
+      url: `https://www.zhihu.com/api/v4/pins/${target.id}`,
+      referer: `https://www.zhihu.com/pin/${target.id}`,
+    };
+  }
+  return {
+    url: `https://zhuanlan.zhihu.com/api/articles/${target.id}`,
+    referer: `https://zhuanlan.zhihu.com/p/${target.id}`,
+  };
+}
+
+/**
  * z_c0 登录票据通道（2026-12 新增，安卓端核心解法）。
  *
  * z_c0 是账号登录票据，与服务端的会话绑定、不绑客户端指纹，可跨设备复用。
@@ -893,19 +987,12 @@ export function normalizeZhihuCookie(raw: string): string {
 async function fetchZhihuArticleByZc0(
   target: ZhihuTarget,
   zc0: string,
-  ua: string
+  ua: string,
+  sourceUrl: string
 ): Promise<ParsedArticle | null> {
   if (target.kind === "question") return null;
-  const include = [
-    "content", "voteup_count", "comment_count", "created_time", "updated_time",
-    "author.name", "author.headline", "question.title", "question.id",
-  ].join(",");
-  const api =
-    target.kind === "answer"
-      ? `https://www.zhihu.com/api/v4/answers/${target.id}?include=${include}`
-      : target.kind === "pin"
-        ? `https://www.zhihu.com/api/v4/pins/${target.id}?include=${include}`
-        : `https://www.zhihu.com/api/v4/articles/${target.id}?include=${include}`;
+  const request = zhihuZc0Request(target);
+  const api = request.url;
   try {
     const resp = await requestUrl({
       url: api,
@@ -914,10 +1001,7 @@ async function fetchZhihuArticleByZc0(
         "User-Agent": ua,
         Accept: "application/json, text/plain, */*",
         "Accept-Language": "zh-CN,zh;q=0.9",
-        Referer:
-          target.kind === "answer" && target.questionId
-            ? `https://www.zhihu.com/question/${target.questionId}`
-            : "https://www.zhihu.com/",
+        Referer: request.referer,
         "x-requested-with": "fetch",
         Cookie: `z_c0=${zc0}`,
       },
@@ -934,35 +1018,38 @@ async function fetchZhihuArticleByZc0(
     }
     const rec = asRecord(data);
     if (!rec) return null;
-    const content = firstString(rec, ["content", "content_html"]);
-    if (!content) return null;
     const question = asRecord(rec.question);
     const author = asRecord(rec.author);
-    const title =
-      firstString(rec, ["title"]) ||
-      firstString(question ?? {}, ["title"]) ||
-      "知乎内容";
+
+    let markdown = "";
+    let title = "";
+    if (target.kind === "pin" && Array.isArray(rec.content)) {
+      const blocks = rec.content as unknown[];
+      markdown = htmlToMarkdown(pinBlocksToHtml(blocks)).trim();
+      title = pinTitleFromBlocks(blocks);
+    } else {
+      const content = firstString(rec, ["content", "content_html"]);
+      if (!content) return null;
+      markdown = htmlToMarkdown(content);
+      title =
+        firstString(rec, ["title"]) ||
+        firstString(question ?? {}, ["title"]) ||
+        "知乎内容";
+    }
+    if (!markdown.trim()) return null;
+
     let created = Number(rec.created_time ?? rec.created);
     if (Number.isFinite(created) && created > 0 && created >= 1e11) {
       created = Math.floor(created / 1000);
     }
-    const markdown = htmlToMarkdown(content);
-    if (!markdown.trim()) return null;
     return {
       id: target.id,
-      title,
+      title: title || "知乎内容",
       markdown,
       author: firstString(author ?? {}, ["name"]) || "知乎用户",
       sourceName: "知乎",
       publishedAt: Number.isFinite(created) && created > 0 ? created : 0,
-      sourceUrl:
-        target.kind === "answer"
-          ? target.questionId
-            ? `https://www.zhihu.com/question/${target.questionId}/answer/${target.id}`
-            : `https://www.zhihu.com/answer/${target.id}`
-          : target.kind === "pin"
-            ? `https://www.zhihu.com/pin/${target.id}`
-            : `https://www.zhihu.com/p/${target.id}`,
+      sourceUrl,
       wordCount: markdown.replace(/\s/g, "").length,
     };
   } catch {
@@ -1006,7 +1093,7 @@ export async function fetchZhihuArticle(input: string, customCookie = ""): Promi
   if (customCookie) {
     const zc0 = extractZc0(customCookie);
     if (zc0) {
-      const zc0Article = await fetchZhihuArticleByZc0(target, zc0, runtimeUa);
+      const zc0Article = await fetchZhihuArticleByZc0(target, zc0, runtimeUa, canonical);
       if (zc0Article) return zc0Article;
     }
   }
