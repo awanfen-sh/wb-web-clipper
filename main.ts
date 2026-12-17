@@ -181,9 +181,15 @@ class ImageDownloadModal extends Modal {
         if (e.key === "Enter") e.preventDefault();
       });
       // 随内容自动增高；用 rAF 避免输入时布局抖动
+      // 用 Obsidian 的 setCssStyles（动态高度），避免直接赋值 .style 触发社区审核规则
       const autoGrow = () => {
-        nameInput.style.height = "auto";
-        nameInput.style.height = `${nameInput.scrollHeight || 0}px`;
+        // Obsidian 给 HTMLElement 注入的 setCssStyles：动态高度用它，
+        // 避免在代码里直接赋值内联样式触发社区审核规则
+        const el = nameInput as HTMLElement & {
+          setCssStyles: (s: Record<string, string>) => void;
+        };
+        el.setCssStyles({ height: "auto" });
+        el.setCssStyles({ height: `${nameInput.scrollHeight || 0}px` });
       };
       nameInput.addEventListener("input", autoGrow);
       // Node 测试环境无 rAF，直接调用即可（桩元素 scrollHeight 为空，不影响断言）

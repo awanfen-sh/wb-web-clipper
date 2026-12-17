@@ -39,7 +39,7 @@ async function loadTsWithObsidianStub(name, opts = {}) {
       "export const normalizePath = p => p;\n" +
       "export class TFile {}\n" +
       "export class App {}\n" +
-      "export class Modal { constructor(app){ this.app=app; const mk=()=>({ children:[], style:{}, attrs:{}, setAttribute(k,v){this.attrs[k]=v}, empty(){this.children=[]}, createEl(tag,opts){const c=mk(); c.tag=tag; c.opts=opts; this.children.push(c); return c}, createDiv(opts){return this.createEl('div',opts)}, createSpan(opts){return this.createEl('span',opts)} }); this.contentEl = globalThis.__makeContentEl ? globalThis.__makeContentEl() : mk(); globalThis.__lastModal=this; } open(){ globalThis.__modalOpened=(globalThis.__modalOpened||0)+1; this.onOpen(); } close(){ this.onClose(); } }\n" +
+      "export class Modal { constructor(app){ this.app=app; const mk=()=>({ children:[], style:{}, attrs:{}, setAttribute(k,v){this.attrs[k]=v}, setCssStyles(s){this.style={...(this.style||{}),...s}}, classList:{add(){},remove(){},contains(){return false}}, empty(){this.children=[]}, createEl(tag,opts){const c=mk(); c.tag=tag; c.opts=opts; this.children.push(c); return c}, createDiv(opts){return this.createEl('div',opts)}, createSpan(opts){return this.createEl('span',opts)} }); this.contentEl = globalThis.__makeContentEl ? globalThis.__makeContentEl() : mk(); globalThis.__lastModal=this; } open(){ globalThis.__modalOpened=(globalThis.__modalOpened||0)+1; this.onOpen(); } close(){ this.onClose(); } }\n" +
       platformStub +
       "export class PluginSettingTab { constructor(){} }\n" +
       "export class Setting { constructor(){ (globalThis.__settingRows ||= []).push(this); } setName(n){this.name=n;return this} setDesc(d){this.desc=d;return this} addText(cb){ const c={setPlaceholder(){return this},setValue(v){this.value=v;return this},onChange(){return this},inputEl:{style:{}}}; cb(c); this.text=c; return this} addToggle(cb){ const c={setValue(){return this},setDisabled(){return this},onChange(){return this}}; cb(c); this.toggle=c; return this} addButton(cb){ const c={setButtonText(t){this.text=t;return this},setCta(){return this},setTooltip(){return this},onClick(fn){this.click=fn;return this}}; cb(c); this.button=c; return this} addTextArea(cb){ const c={setPlaceholder(){return this},setValue(v){this.value=v;return this},onChange(){return this},inputEl:{style:{},rows:0}}; cb(c); this.textArea=c; return this} }\n" +
@@ -61,7 +61,7 @@ const { narrowMarkdownByClipboard } = await loadTs("clipboard-match");
 const { readClipboardText, writeClipboardText, isUrlOnlyClipboard } = await loadTs("clipboard");
 const { buildFilename, firstSentence, uniquePath } = await loadTs("filename");
 const { buildFrontmatter, buildNoteContent, shouldDownloadImages, notifySuccess } = await loadTsWithObsidianStub("clipper");
-const { pickArticleHtml, extractArticleFromPage, extractTitleFromPage, deriveTitle, formatDateTime, buildAuthor } = await loadTsWithObsidianStub("fetcher");
+const { pickArticleHtml, extractArticleFromPage, extractTitleFromPage, deriveTitle, formatDateTime, buildAuthor, isVideoShell, titleFirstSentence } = await loadTsWithObsidianStub("fetcher");
 const { DEFAULT_SETTINGS, migrateLegacySettings, resolveSaveFolder } = await loadTsWithObsidianStub("settings", { tag: "settings" });
 const { ToutiaoClipperSettingTab: SettingTabForTest } = await loadTsWithObsidianStub("settings", { tag: "settings-ui" });
 const { DonateModal, donateImageSrc, buildQrFilename, dataUriToBytes } = await loadTsWithObsidianStub("donate-modal", { tag: "donate" });
@@ -545,6 +545,20 @@ check("微头条标题取正文第一句", () => {
 check("普通图文标题仍沿用接口 title", () =>
   assert.equal(deriveTitle({ title: "  普通文章  " }, "<p>正文</p>"), "普通文章"));
 
+// v1.0.16：小视频正文空壳时，用 title 文案补正文
+check("isVideoShell：视频空壳命中、正常正文/短标题不误伤", () => {
+  assert.equal(isVideoShell("视频加载中...", "全世界最大的图书馆变成AI Skill了 GitHub 上的开源项目 zlib，把找书这件事交给了 AI。只要说一句帮我找这本书，它就能帮你搜书、筛版本".slice(0, 100)), true);
+  assert.equal(isVideoShell("<p>这是一篇正常的长文章正文内容超过二十个字不会被误判成视频空壳</p>", "短标题"), false, "正常正文不误伤");
+  assert.equal(isVideoShell("视频加载中...", "短标题"), false, "标题太短不触发");
+  assert.equal(isVideoShell("", "这是一段足够长的描述文字用于判断视频空壳场景超过三十个字没问题"), true, "空 markdown + 长 title 命中");
+});
+check("titleFirstSentence：取首句并截断话题标签不进标题", () => {
+  const t = "全世界最大的图书馆变成AI Skill了 GitHub 上的开源项目 zlib，把找书这件事交给了 AI。只要说一句帮我找这本书。#图书馆 #AI #GitHub";
+  assert.equal(titleFirstSentence(t), "全世界最大的图书馆变成AI Skill了 GitHub 上的开源项目 zlib，把找书这件事交给了 AI。");
+  assert.equal(titleFirstSentence("无句号的一段很短的文字"), "无句号的一段很短的文字");
+  assert.equal(titleFirstSentence("汉".repeat(80)), "汉".repeat(60) + "…");
+});
+
 // 端到端：短链 → 落地页 HTML → 微头条 info → Markdown
 const fixtureJson = JSON.stringify(weitoutiaoInfo);
 const { fetchArticle } = await loadTsWithObsidianStub("fetcher", {
@@ -570,6 +584,38 @@ await checkAsync("端到端：用户分享文案 → 微头条正文/作者/时�
   assert.equal(article.sourceUrl, "https://www.toutiao.com/w/1883228810177539/");
   assert.equal(article.publishedAt, 1796189877);
   assert.ok(article.wordCount > 10);
+});
+
+// 端到端：小视频（正文是播放器空壳，文案在 title）→ 正文用 title、标题取首句
+const videoInfo = {
+  data: {
+    gid: "7719877024231211017",
+    biz_tag: "小视频",
+    title: "全世界最大的图书馆变成AI Skill了 GitHub 上的开源项目 zlib，把找书这件事交给了 AI。只要说一句「帮我找这本书，我想要中文版 EPUB」，它就能帮你搜书、筛版本，一键收进书架。爱看小说、爱读国外书籍的同学可以码住。#图书馆 #AI #GitHub #skill #AI时代",
+    content: "<p><div class=\"tt-video-box\" tt-videoid='v1'>视频加载中...</div></p>",
+    publish_time: 1797423936,
+    source: "脑机智能装备社",
+    detail_source: "脑机智能装备社",
+    url: "http://toutiao.com/item/7719877024231211017/",
+  },
+  success: true,
+};
+const videoJson = JSON.stringify(videoInfo);
+const { fetchArticle: fetchVideo } = await loadTsWithObsidianStub("fetcher", {
+  tag: "video",
+  requestUrlCode:
+    "export const requestUrl = async ({url}) => {\n" +
+    `  if (url.includes('/info/')) return {status:200, text:${JSON.stringify(videoJson)}, json:${videoJson}, headers:{}};\n` +
+    "  return {status:200, text:'', headers:{}};\n" +
+    "};\n",
+});
+await checkAsync("端到端：小视频空壳正文 → title 全文作正文、标题取首句、话题标签保留", async () => {
+  const article = await fetchVideo("https://toutiao.com/item/7719877024231211017/");
+  assert.ok(article.markdown.includes("把找书这件事交给了 AI"), "正文含 title 文案");
+  assert.ok(article.markdown.includes("#图书馆 #AI #GitHub"), "话题标签原样保留");
+  assert.ok(!article.markdown.includes("视频加载中"), "正文不再是播放器空壳");
+  assert.equal(article.title, "全世界最大的图书馆变成AI Skill了 GitHub 上的开源项目 zlib，把找书这件事交给了 AI。", "标题取首句");
+  assert.equal(article.author, "脑机智能装备社");
 });
 
 console.log("\n[7] 作者认证信息");
@@ -1924,6 +1970,12 @@ class FakeEl {
     this.attrs = {};
     this.className = "";
     this.style = {};
+    this.classList = {
+      add: (c) => { if (!this.className.split(/\s+/).includes(c)) this.className = (this.className + " " + c).trim(); },
+      remove: (c) => { this.className = this.className.split(/\s+/).filter((x) => x !== c).join(" "); },
+      contains: (c) => this.className.split(/\s+/).includes(c),
+    };
+    this.setCssStyles = (s) => { this.style = { ...this.style, ...s }; };
     this.listeners = {};
     this._text = "";
   }
@@ -2720,6 +2772,8 @@ globalThis.__makeContentEl = () => {
     children: [], style: {}, value: "", tag: "", handlers: {},
     addEventListener(t, fn) { this.handlers[t] = fn; },
     setAttribute(k, v) { this.attrs = this.attrs || {}; this.attrs[k] = v; },
+    setCssStyles(s) { this.style = { ...(this.style || {}), ...s }; },
+    classList: { add() {}, remove() {}, contains() { return false; } },
     createEl(tag, opts) { const c = globalThis.__makeContentEl(); c.tag = tag; c.opts = opts; this.children.push(c); return c; },
     createDiv(opts) { return this.createEl("div", opts); },
     createSpan(opts) { return this.createEl("span", opts); },

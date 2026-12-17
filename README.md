@@ -1,6 +1,6 @@
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.15**
+版本：**v1.0.16**
 
 把网页文章一键剪藏为 Markdown 笔记的 Obsidian 插件，安卓与桌面都能用。头条走移动端接口、知乎走登录票据通道、微信公众号与其它站点走通用正文提取；输出对齐 Obsidian 官方 Web Clipper 的 Article 模板（属性 + 干净正文 + 图片），离线可读、可编辑、可双链。
 
@@ -27,7 +27,7 @@ WB Web Clipper is an Obsidian plugin for saving web articles as clean Markdown n
 
 ## 它能做什么
 
-- **任意网页 → 干净笔记**：头条文章/微头条、知乎回答/文章/想法/问题页、微信公众号、以及任何有服务端正文的网址；也能把浏览器里选中的一段正文直接写成笔记。
+- **任意网页 → 干净笔记**：头条文章/微头条/小视频（视频的文案会存进正文）、知乎回答/文章/想法/问题页、微信公众号、以及任何有服务端正文的网址；也能把浏览器里选中的一段正文直接写成笔记。
 - **图片本地化**：可把正文里的网络图下载到库内（存到 Obsidian 附件目录 / 保存目录），并替换笔记中的外链；单图无序号、多图按 `-1/-2` 命名，文件名取笔记名。下载前弹窗可勾选、点缩略图放大、逐张改名（长名多行显示），下载中有进度提示。
 - **长按/右键下载单图**：笔记里长按一张网络图，菜单里点「下载此图片」即可只存这一张。
 - **安卓分享入口**：头条 / 知乎 App 分享到 Obsidian 即可剪藏，可开启「隐藏分享菜单」省掉一次点击。
@@ -37,7 +37,7 @@ WB Web Clipper is an Obsidian plugin for saving web articles as clean Markdown n
 
 ## 安装
 
-**安卓 / 桌面通用**：解压 `wb-web-clipper-v1.0.15.zip`，把 `main.js`、`manifest.json`、`styles.css` 三个文件复制到：
+**安卓 / 桌面通用**：解压 `wb-web-clipper-v1.0.16.zip`，把 `main.js`、`manifest.json`、`styles.css` 三个文件复制到：
 
 ```
 <你的库目录>/.obsidian/plugins/wb-web-clipper/
@@ -85,4 +85,4 @@ WB Web Clipper is an Obsidian plugin for saving web articles as clean Markdown n
 ## 开发与分发
 
 - 源码结构、关键技术决策、完整更新记录见 [history.md](history.md)。
-- 分发协议：MIT（见 `LICENSE`）；插件包为 `wb-web-clipper-v1.0.15.zip`（可直接解压安装的精简包）。
+- 分发协议：MIT（见 `LICENSE`）；插件包为 `wb-web-clipper-v1.0.16.zip`（可直接解压安装的精简包）。

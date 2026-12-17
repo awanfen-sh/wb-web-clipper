@@ -283,6 +283,27 @@ export function deriveTitle(article: ToutiaoArticle, html: string): string {
   return title || article.title?.trim() || "网页剪藏";
 }
 
+/**
+ * 小视频/纯视频动态兜底判定：正文 content 只是播放器空壳（转成 markdown 后
+ * 通常是「视频加载中...」），真正的文案存在 title 里（一段带话题标签的长描述）。
+ * 条件保守：正文去空白 ≤ 20 字，且 title ≥ 30 字并明显更长，避免误伤正常短文章。
+ */
+export function isVideoShell(markdown: string, title: string): boolean {
+  const mdLen = markdown.replace(/\s/g, "").length;
+  const titleLen = Array.from((title || "").trim()).length;
+  return mdLen <= 20 && titleLen >= 30 && titleLen > mdLen;
+}
+
+/** 从长描述里取首句作为标题（截到 60 字），话题标签原样保留在正文中 */
+export function titleFirstSentence(title: string): string {
+  const t = (title || "").trim();
+  const matched = t.match(/^[^。！？!?\n]+[。！？!?]?/);
+  let s = (matched ? matched[0] : t).trim();
+  const chars = Array.from(s);
+  if (chars.length > 60) s = chars.slice(0, 60).join("") + "…";
+  return s || t;
+}
+
 /** URL 解码 RENDER_DATA（头条文章页内嵌 JSON 用了 %xx 编码） */
 function decodeRenderData(raw: string): string {
   try {
@@ -474,7 +495,15 @@ export async function fetchArticle(
   }
 
   const html = pickArticleHtml(article);
-  const markdown = htmlToMarkdown(html);
+  let markdown = htmlToMarkdown(html);
+
+  // 小视频兜底：正文只是播放器空壳（「视频加载中...」），文案全在 title 里。
+  // 把 title 全文作为正文，标题取首句（重复可接受，话题标签原样保留）。
+  let videoTitle = "";
+  if (isVideoShell(markdown, article.title || "")) {
+    markdown = (article.title || "").trim();
+    videoTitle = titleFirstSentence(article.title || "");
+  }
 
   if (!markdown.trim()) {
     throw new Error(
@@ -505,7 +534,7 @@ export async function fetchArticle(
 
   return {
     id,
-    title: deriveTitle(article, html),
+    title: videoTitle || deriveTitle(article, html),
     markdown: finalMarkdown,
     author,
     sourceName: "今日头条",

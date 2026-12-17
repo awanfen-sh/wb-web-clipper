@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.15**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.16**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,15 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.16**（2026-12-18）：**社区审核 Error 清零 + 小视频文案兜底 + 输入框背景可辨识**。
+  - 改动文件：`main.ts`、`src/zhihu.ts`、`src/fetcher.ts`、`styles.css`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`。
+  - 社区审核：`main.ts` 文件名输入框自动增高由 `.style.height` 直接赋值改为 Obsidian 的 `setCssStyles()`（动态高度场景）；`src/zhihu.ts` 验证 iframe 的静态样式移到 `styles.css` 的 `.wbwc-zhihu-verify-iframe` 类（去掉 `style.cssText` 与 `!important` 代码内写法）。两者清零 `obsidianmd/no-static-styles-assignment` 报错，不影响功能；测试桩元素补 `setCssStyles`/`classList`。
+  - 小视频兜底（`src/fetcher.ts`）：头条小视频正文只是播放器空壳（「视频加载中...」），真正的文案在 `title`。新增 `isVideoShell()`（正文去空白 ≤20 字且 title ≥30 字并明显更长才命中，保守不误伤正常短文章）与 `titleFirstSentence()`；命中时把 title 全文作为正文、标题取首句（截 60 字）、话题标签原样保留。`fetchArticle` 接入，普通图文/微头条路径不变。
+  - 弹窗输入框（`styles.css`）：删除 `.wbwc-image-name-input` 的 `background: var(--background-primary)` 覆盖，回落 Obsidian 原生输入框背景（`--background-secondary`），与设置里输入框一致，用户一眼看出可编辑。
+  - 文档：README / 使用手册 / history 版本头与 zip 名同步 v1.0.16；history 增补本条；使用手册补充「小视频剪藏会保存文案」的说明。
+  - 验证：`npm run build` 通过（含 tsc 类型检查）；`npm test` **295 项全通过**（原 292 + 新增 3 项：isVideoShell 判定、titleFirstSentence、小视频端到端）；社区红线扫描 `.style` 直接赋值归零。
+  - 约定：本版经用户逐条确认后实施，提交与发布按明确指令执行。
 
 - **v1.0.15**（2026-12-18）：**补全用户文档 + 文件名规则重定义 + 图片下载弹窗体验优化**。
   - 改动文件：`src/filename.ts`、`src/images.ts`、`main.ts`、`styles.css`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`。

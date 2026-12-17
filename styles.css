@@ -44,12 +44,24 @@
   field-sizing: content;
   font-size: var(--font-ui-smaller);
   color: var(--text-normal);
-  background: var(--background-primary);
+  /* 不覆盖背景：回落 Obsidian 原生输入框背景（--background-secondary），
+     与设置里的输入框一致，用户一眼看出可编辑 */
   border: 1px solid var(--background-modifier-border);
   border-radius: 4px;
   line-height: 1.4;
   overflow-wrap: anywhere;
   overflow-y: hidden;
+}
+/* 知乎安全验证 iframe：离屏隐藏，不参与布局与交互（样式用类，避免代码直接赋值 style） */
+.wbwc-zhihu-verify-iframe {
+  position: absolute !important;
+  left: -99999px !important;
+  top: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 /* 缩略图可点击放大 */
 .wbwc-image-thumb {
