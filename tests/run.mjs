@@ -35,7 +35,7 @@ async function loadTsWithObsidianStub(name, opts = {}) {
   const stub = path.join(buildDir, stubName);
   fs.writeFileSync(
     stub,
-    "export class Notice { constructor(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } }\n" +
+    "export class Notice { constructor(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } setMessage(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } }\n" +
       "export const normalizePath = p => p;\n" +
       "export class TFile {}\n" +
       "export class App {}\n" +
@@ -249,20 +249,33 @@ check("converter 正文 img 用 /640 时提取为 /0 原图", () => {
 
 console.log("\n[3] 文件名规则");
 check("标题优先", () => assert.equal(buildFilename("如何剪藏文章", "正文第一句。"), "如何剪藏文章"));
-check("无标题用首句（末尾句号去掉）", () => assert.equal(buildFilename("", "今天天气不错，适合出门。后文"), "今天天气不错，适合出门"));
-check("非合法字符直接删除 + 首尾只留中英文数字", () => {
-  assert.equal(buildFilename("如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，", "正文"), "如何正确炸好一盘花生米原理、实操、火候、细节，一篇讲透");
-  assert.equal(buildFilename("标题。！？", "正文"), "标题");
-  assert.equal(buildFilename("Hello, world!", "正文"), "Hello, world");
-  assert.equal(buildFilename("，，标题，", "正文"), "标题");
+check("无标题用首句（末尾句号保留）", () => assert.equal(buildFilename("", "今天天气不错，适合出门。后文"), "今天天气不错，适合出门。"));
+check("标点全角替换保住原文样子，首尾只删 ASCII 标点", () => {
+  assert.equal(buildFilename("如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，", "正文"), "如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，");
+  assert.equal(buildFilename("标题。！？", "正文"), "标题。！？");
+  assert.equal(buildFilename("Hello, world!", "正文"), "Hello, world！", "半角叹号改全角");
+  assert.equal(buildFilename("-标题-.", "正文"), "标题", "首尾 ASCII 标点删掉");
+  assert.equal(buildFilename("《标题》", "正文"), "《标题》", "首尾全角书名号保留");
 });
-check("成对符号（引号/书名号/括号等）直接删除，不折叠为逗号", () => {
-  assert.equal(buildFilename("标题（上）", "正文"), "标题上", "圆括号直接删除");
-  assert.equal(buildFilename("《标题》测试", "正文"), "标题测试", "书名号直接删除");
-  assert.equal(buildFilename('"引号"包裹', "正文"), "引号包裹", "双引号直接删除");
-  assert.equal(buildFilename("「书名号」和『双』", "正文"), "书名号和双", "直角引号直接删除");
-  assert.equal(buildFilename("[方括号]与{花括号}", "正文"), "方括号与花括号", "方/花括号直接删除");
-  assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据报道，事件详情", "单引号/尖括号/圆括号直接删除；中文逗号合法保留");
+check("禁用半角标点→全角（Windows/Obsidian 安全），成对符号不再删除", () => {
+  assert.equal(buildFilename("标题(上)", "正文"), "标题（上）", "圆括号改全角");
+  assert.equal(buildFilename("《标题》测试", "正文"), "《标题》测试", "书名号保留");
+  assert.equal(buildFilename('"引号"包裹', "正文"), "＂引号＂包裹", "直引号改全角弯引号");
+  assert.equal(buildFilename("「书名号」和『双』", "正文"), "「书名号」和『双』", "直角引号保留");
+  assert.equal(buildFilename("[方括号]与#标签", "正文"), "［方括号］与＃标签", "方括号/# 改全角，避免 Obsidian 链接语法");
+  assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据＇报道＇，＜事件＞（详情）", "单引号/尖括号改全角，中文逗号保留");
+});
+check("emoji 与装饰符号删除，不留占位", () => {
+  assert.equal(buildFilename("重要★更新→✅", "正文"), "重要更新", "★/→/✅ 删除");
+});
+check("Windows 保留设备名加下划线前缀", () => {
+  assert.equal(buildFilename("CON", "正文"), "_CON");
+  assert.equal(buildFilename("com1", "正文"), "_com1");
+  assert.equal(buildFilename("普通名字", "正文"), "普通名字");
+});
+check("UTF-8 字节硬上限 180（中文约 60 字），字符上限优先", () => {
+  assert.equal(Array.from(buildFilename("汉".repeat(100), "正文", 120)).length, 60, "120 字符被 180 字节截到 60 汉字");
+  assert.equal(buildFilename("汉".repeat(65), "正文"), "汉".repeat(50), "默认 50 字符上限先生效");
 });
 check("删除网址与邮箱整段（不留逗号占位）", () => {
   assert.equal(buildFilename("教程 https://a.com/b 总结", "正文"), "教程 总结");
@@ -276,13 +289,14 @@ check("合法字符集保留：- _ . , 中文逗号与顿号、", () => {
   assert.equal(buildFilename("标题,v1.2_最终版", "正文"), "标题,v1.2_最终版");
   assert.equal(buildFilename("原理、实操、火候", "正文"), "原理、实操、火候", "顿号属合法字符，保留");
 });
-check("截断后落在符号/空格上再清理首尾", () => {
-  const name = "汉".repeat(49) + "，后文";
-  assert.equal(buildFilename(name, "正文"), "汉".repeat(49));
+check("截断后落在 ASCII 标点/空格上再清理首尾", () => {
+  const name = "汉".repeat(49) + "-后文";
+  assert.equal(buildFilename(name, "正文"), "汉".repeat(49), "第50字符为半角连字符，截断后清掉");
 });
-check("非合法字符直接删除（连续多个也不留占位），成对符号直接删除", () => {
-  assert.equal(buildFilename('a/b:c*d?e"f<g>h|i', "正文"), "abcdefghi");
-  assert.equal(buildFilename("哈哈！！！/// Western", "正文"), "哈哈 Western");
+check("禁用符号全角替换，空白/非法字符清理", () => {
+  assert.equal(buildFilename('a/b:c*d?e"f<g>h|i', "正文"), "a／b：c＊d？e＂f＜g＞h｜i");
+  assert.equal(buildFilename("哈哈！！！/// Western", "正文"), "哈哈！！！／／／ Western");
+  assert.equal(buildFilename("a\u0000b✅c", "正文"), "abc", "控制字符和 emoji 删除");
 });
 check("50 汉字截断", () => {
   const n = "汉".repeat(65);
@@ -958,8 +972,8 @@ check("图片名复用笔记名规则：删网址邮箱、非合法字符删除�
   assert.ok(!name.includes("http"), "图片名不应含网址");
   assert.ok(!name.includes("@"), "图片名不应含邮箱");
   assert.ok(name.includes("实操") && name.includes("细节"), "中文正文应保留");
-  assert.ok(!/[：！]/.test(name), "非合法符号应删除");
   assert.ok(name.includes("实操、细节"), "顿号属合法字符，图片名同样保留");
+  assert.ok(name.includes("：") && name.includes("！"), "全角标点在图片名中同样保留");
   assert.match(name, /-1\.jpg$/, "数字序号后缀");
   // 数字与空格保留
   const name2 = buildImageFilename(url, "WorkBuddy 必装12个技能", "jpg", "${notename}-${unique}", 80);
@@ -2715,7 +2729,7 @@ globalThis.__makeContentEl = () => {
 };
 const mainObsStub = path.join(buildDir, "obsidian_stub_main.mjs");
 fs.writeFileSync(mainObsStub,
-  "export class Notice { constructor(m){ this.message=m; globalThis.__notices.push(m); } }\n" +
+  "export class Notice { constructor(m,t){ this.message=m; globalThis.__notices.push(m); } setMessage(m){ this.message=m; globalThis.__notices.push(m); } }\n" +
   "export const normalizePath = p => p;\n" +
   "export class TFile {}\nexport class App {}\n" +
   "export class Platform { static isMobile = true; }\n" +
@@ -2895,7 +2909,9 @@ check("图片列表每行有文件名输入框，预填当前默认名且为可�
     const input = row.children.find((c) => c.tag === "textarea" && c.opts?.cls === "wbwc-image-name-input");
     assert.ok(input, `第 ${i + 1} 行应有文件名输入框`);
     assert.equal(input.value, `当前笔记-${i + 1}`, "应按出现序号预填数字默认名");
-    assert.equal(input.attrs.rows, "1");
+    assert.equal(input.attrs.rows, "2", "默认两行起步，长名一眼看全");
+    assert.ok(input.handlers.input, "应注册 input 事件实现随内容自动增高");
+    assert.ok(input.handlers.keydown, "应拦截回车，避免文件名含换行");
   });
 });
 await checkAsync("手工改文件名 → 改名映射按图片序号传给下载逻辑", async () => {
@@ -2921,12 +2937,15 @@ await checkAsync("确认下载 → 只把勾选的图片索引交给下载逻辑
   const boxes = imageCheckboxes(modal);
   boxes[1].checked = false;
   globalThis.__imageDownloadFile = null;
+  globalThis.__notices.length = 0;
   const confirmBtn = findModalEl(modal.contentEl, (e) => e.tag === "button" && e.opts?.text === "下载");
   confirmBtn.handlers.click();
+  // 下载进行中的提示应在点击后立刻出现（不等下载完成）
+  assert.ok(globalThis.__notices.some((n) => /正在下载 2 张图片/.test(n)), "点击后应立即提示下载进行中");
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(globalThis.__imageSelected, [0, 2], "应只下载第 1、3 张");
   assert.equal(globalThis.__imageDownloadFile.basename, "当前笔记");
-  assert.ok(globalThis.__notices.some((n) => /已下载 2 张图片/.test(n)), "应提示下载张数");
+  assert.ok(globalThis.__notices.some((n) => /已下载 2 张图片/.test(n)), "结束后应更新为下载结果");
 });
 await checkAsync("点击「取消」→ 关闭弹窗且不下载", async () => {
   globalThis.__imageDownloadFile = null;
@@ -2999,6 +3018,27 @@ await checkAsync("当前笔记无网络图片 → 提示且不弹窗", async () 
     { index: 0, raw: "![图1](https://x.com/a.jpeg)", alt: "图1", url: "https://x.com/a.jpeg" },
     { index: 1, raw: "![图2](https://x.com/b.jpeg)", alt: "图2", url: "https://x.com/b.jpeg" },
   ];
+});
+await checkAsync("点击缩略图 → 弹出大图预览 Modal，src 为同一 URL 且不影响下载弹窗勾选", async () => {
+  globalThis.__ribbon.cb();
+  await new Promise((r) => setImmediate(r));
+  const downloadModal = globalThis.__lastModal;
+  const beforeOpened = globalThis.__modalOpened;
+  const row = imageList(downloadModal).children.find((r) => !isSelectAllRow(r));
+  const thumb = row.children.find((c) => c.tag === "div" && (c.children || []).some((x) => x.tag === "img"));
+  assert.ok(thumb.handlers.click, "缩略图应注册点击放大");
+  thumb.handlers.click();
+  assert.equal(globalThis.__modalOpened, beforeOpened + 1, "点击应打开预览弹窗");
+  const preview = globalThis.__lastModal;
+  const texts = [];
+  (function walk(e) { if (e.opts?.text) texts.push(e.opts.text); (e.children || []).forEach(walk); })(preview.contentEl);
+  assert.ok(texts.some((t) => /第 1 张 \/ 共 2 张/.test(t)), "预览应标明第几张");
+  const bigImg = preview.contentEl.children.find((c) => c.tag === "img" && c.opts?.cls === "wbwc-image-preview");
+  assert.ok(bigImg, "预览应有大图元素");
+  assert.equal(bigImg.attrs.src, "https://x.com/a.jpeg", "大图用同一 URL");
+  // 关闭预览后回到下载弹窗，勾选状态不受影响
+  preview.close();
+  assert.ok(imageCheckboxes(downloadModal).every((b) => b.checked), "放大预览不应改变勾选");
 });
 check("注册了「下载当前笔记中的图片」命令", () => {
   const cmd = globalThis.__commands.find((c) => c.id === "download-current-note-images");
@@ -3660,9 +3700,9 @@ await checkAsync("写剪贴板：两条路都不可用返回 false（静默）",
     assert.equal(stem, `${note}-1`, "主体应为完整笔记名，而非截断到15字");
     assert.ok(stem.endsWith("-1"), "序号从 1 起");
   });
-  check("书名号成对符号直接删除后仍取完整笔记名主体", () => {
+  check("书名号全角保留，图片名主体仍取完整笔记名不二次截断", () => {
     const stem = defaultImageStem(wxUrl, "《WorkBuddy 使用全书》更新PDF", 50);
-    assert.equal(stem, "WorkBuddy 使用全书更新PDF-1", "书名号直接删除但不二次截断");
+    assert.equal(stem, "《WorkBuddy 使用全书》更新PDF-1", "书名号保留且不二次截断");
   });
   await checkAsync("saveImages：笔记链接文件名 == 实际保存文件名（含完整笔记名）", async () => {
     createdEntries.length = 0;

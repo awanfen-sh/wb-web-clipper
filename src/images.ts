@@ -101,7 +101,8 @@ export function imageExtension(url: string, contentType = ""): string {
  * 符号折叠、首尾去符号）。不含长度截断，由 truncateImageStem 单独处理。
  */
 function sanitizeFilenamePart(value: string): string {
-  return sanitizeName(value, Number.MAX_SAFE_INTEGER);
+  // 图片名不做 180 字节笔记名上限截断，由 truncateImageStem 按 235 字节统一处理
+  return sanitizeName(value, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 }
 
 /** 原始文件名（去掉 query 并清理特殊符号） */

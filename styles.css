@@ -32,7 +32,7 @@
   align-items: flex-start;
   flex-wrap: wrap;
 }
-/* 文件名输入框：占满整行，长名字自动换行显示（textarea 原生支持换行） */
+/* 文件名输入框：占满整行，默认两行起步并随内容自动增高，长名字一眼看全 */
 .wbwc-image-name-input {
   flex: 1 1 100%;
   min-width: 0;
@@ -40,6 +40,8 @@
   margin-top: 4px;
   padding: 4px 6px;
   resize: vertical;
+  min-height: 2.8em;
+  field-sizing: content;
   font-size: var(--font-ui-smaller);
   color: var(--text-normal);
   background: var(--background-primary);
@@ -47,6 +49,20 @@
   border-radius: 4px;
   line-height: 1.4;
   overflow-wrap: anywhere;
+  overflow-y: hidden;
+}
+/* 缩略图可点击放大 */
+.wbwc-image-thumb {
+  cursor: pointer;
+}
+/* 缩略图点击后的大图预览 */
+.wbwc-image-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
+  margin: 8px auto;
+  border-radius: 4px;
 }
 .wbwc-image-select-all {
   font-weight: 600;

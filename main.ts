@@ -57,6 +57,41 @@ class UrlInputModal extends Modal {
   }
 }
 
+/** 缩略图点击放大的预览弹窗：直接用同一 URL 在 WebView 中显示大图 */
+class ImagePreviewModal extends Modal {
+  constructor(
+    app: App,
+    private url: string,
+    private caption: string
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.createEl("h3", { text: this.caption });
+    const img = contentEl.createEl("img", { cls: "wbwc-image-preview" });
+    img.setAttribute("src", this.url);
+    img.setAttribute("alt", this.caption);
+    img.addEventListener("error", () => {
+      img.remove();
+      contentEl.createEl("p", {
+        cls: "wbwc-setting-note",
+        text: "原图加载失败（防盗链或网络原因），下载不受影响",
+      });
+    });
+    contentEl.createEl("p", {
+      cls: "wbwc-setting-note",
+      text: "点击图片或按 Esc 关闭",
+    });
+    contentEl.addEventListener("click", () => this.close());
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
 /** 下载图片前的确认弹窗：显示笔记名与图片清单，默认全选，可逐张勾选或一键全选/全不选，并可修改文件名 */
 class ImageDownloadModal extends Modal {
   private checks: HTMLInputElement[] = [];
@@ -118,10 +153,19 @@ class ImageDownloadModal extends Modal {
         thumb.empty();
         thumb.createSpan({ cls: "wbwc-image-thumb-fallback", text: "🖼" });
       });
+      // 点击缩略图放大预览（预览失败也不影响勾选与下载）
+      thumb.addEventListener("click", () => {
+        new ImagePreviewModal(
+          this.app,
+          img.url,
+          `第 ${i + 1} 张 / 共 ${this.images.length} 张：${thumbAlt}`
+        ).open();
+      });
 
       // 每行只保留缩略图 + 可编辑文件名输入框，不再显示「N. 图片 N」说明文字。
       // 文件名输入框：预填当前默认名（不含扩展名）。多图按出现顺序用 -1/-2…，
-      // 笔记只有一张图时预填笔记名本身（无数字后缀）。用 textarea 便于长名换行编辑。
+      // 笔记只有一张图时预填笔记名本身（无数字后缀）。
+      // 用 textarea 并随内容自动增高：长名字默认就能看到全文，不必手动拖拽。
       const nameInput = row.createEl("textarea", { cls: "wbwc-image-name-input" });
       nameInput.value = defaultImageStem(
         img.url,
@@ -129,9 +173,25 @@ class ImageDownloadModal extends Modal {
         this.maxNameLength,
         this.images.length === 1 ? 0 : i + 1
       );
-      nameInput.setAttribute("rows", "1");
+      nameInput.setAttribute("rows", "2");
       nameInput.setAttribute("spellcheck", "false");
       nameInput.setAttribute("aria-label", `第 ${i + 1} 张图片的文件名`);
+      // 文件名里不允许换行：拦截回车（视觉软换行由 textarea 自动处理）
+      nameInput.addEventListener("keydown", (e: KeyboardEvent) => {
+        if (e.key === "Enter") e.preventDefault();
+      });
+      // 随内容自动增高；用 rAF 避免输入时布局抖动
+      const autoGrow = () => {
+        nameInput.style.height = "auto";
+        nameInput.style.height = `${nameInput.scrollHeight || 0}px`;
+      };
+      nameInput.addEventListener("input", autoGrow);
+      // Node 测试环境无 rAF，直接调用即可（桩元素 scrollHeight 为空，不影响断言）
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(autoGrow);
+      } else {
+        autoGrow();
+      }
       this.nameInputs.push(nameInput);
     });
     allCb.addEventListener("change", () => {
@@ -357,6 +417,9 @@ export default class ToutiaoClipperPlugin extends Plugin {
     indexes: number[],
     names?: Map<number, string>
   ): Promise<void> {
+    // 图多、尺寸大时下载会持续较久：先给一条「进行中」提示，结束后原地更新，
+    // 避免用户以为卡死（同一条通知，不刷屏）。
+    const progress = new Notice(`正在下载 ${indexes.length} 张图片，请稍候…`, 0);
     try {
       const count = await downloadImagesInNote(
         this.app,
@@ -365,14 +428,25 @@ export default class ToutiaoClipperPlugin extends Plugin {
         indexes,
         names
       );
-      if (count > 0) {
-        new Notice(`已下载 ${count} 张图片到 Obsidian 附件目录`);
+      const failed = indexes.length - count;
+      const text =
+        count > 0
+          ? `已下载 ${count} 张图片到 Obsidian 附件目录` +
+            (failed > 0 ? `，${failed} 张失败（原外链已保留）` : "")
+          : "选中的图片下载失败，原外链已保留";
+      if (typeof progress.setMessage === "function") {
+        progress.setMessage(text);
       } else {
-        new Notice("选中的图片下载失败，原外链已保留");
+        new Notice(text);
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      new Notice(`下载图片失败：${msg}`);
+      const text = `下载图片失败：${msg}`;
+      if (typeof progress.setMessage === "function") {
+        progress.setMessage(text);
+      } else {
+        new Notice(text);
+      }
     }
   }
 

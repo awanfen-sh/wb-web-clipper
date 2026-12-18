@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.14**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.15**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,14 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.15**（2026-12-18）：**补全用户文档 + 文件名规则重定义 + 图片下载弹窗体验优化**。
+  - 改动文件：`src/filename.ts`、`src/images.ts`、`main.ts`、`styles.css`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`。
+  - 文件名规则重定义（`sanitizeName`）：① Windows/Obsidian 不允许的半角标点（`/ \ : * ? " < > | # ^ [ ] % & + = ( ) ' ! ~ ; $ `）统一替换为全角等价字符，**不再删除**，尽量保住原文标题样子（如 `《深度解析》GPT-4o：颠覆性突破？` 原样保留）；② 白名单扩为「汉字/英文/数字/空格/安全标点（含全角）」，`@` 保留，emoji 与 ★/→ 等装饰符号删除；③ 首尾只删空白与 ASCII 标点（`.` `-` `_` `,` `@`），**全角标点保留**（书名号/问号可留在首尾）；④ 新增 **180 字节硬上限**（`NOTE_NAME_MAX_BYTES`，与 50 字符上限取先到者，防深层 Windows 路径超限），字符/字节截断均按码点边界；⑤ Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）自动加 `_` 前缀（放在首尾清理之后）。图片名复用同一规则但传 `MAX_SAFE_INTEGER` 跳过 180 字节限制，仍由 `truncateImageStem` 按 235 字节处理；`clampFilenameLength(MAX_SAFE_INTEGER)` 改为返回原值（不再误回退默认 50），修复图片主体二次截断隐患。
+  - 图片下载弹窗（`main.ts` / `styles.css`）：① 文件名输入框由 `rows=1` 改为 `rows=2` + `min-height:2.8em` + `field-sizing:content`，并注册 `input` 事件随内容自动增高（有 JS 兜底），长名一眼看全；拦截 `Enter` 防止文件名混入换行；② 缩略图可点击，新增 `ImagePreviewModal` 弹出大图（同一 URL、防盗链失败给温和文案、点图或 Esc 关闭），不影响勾选与下载；③ 点「下载」立刻弹「正在下载 N 张图片，请稍候…」，结束后用 `Notice.setMessage()` 原地更新为成功/失败张数，图多图大不再像卡死。
+  - 文档（上半版已做）：README「它能做什么」补充「个人主页类 SPA 也能存」与「解析失败也留内容」两条；英文简介同步；「已知限制」补充纯脚本页面兜底。使用手册「支持的网站」补充个人主页 SPA 栏目；「出问题了怎么办」新增「自动解析失败」标记说明；「限制」新增兜底笔记名条目。本版下半版进一步同步：README 设置表与图片本地化条目、使用手册场景 C（缩略图放大/多行改名/下载进度）、设置表与限制中的新命名规则。
+  - 验证：`npm run build`（含 tsc 类型检查）通过；`npm test` **292 项全通过**（原 288 + 新增 4 项：全角替换/emoji 删除/180 字节上限/保留名、缩略图点击放大、下载进度提示；并更新 7 处旧命名断言）。
+  - 说明：本版功能已就绪，待用户明确指令后再提交与发布。
 
 - **v1.0.14**（2026-12-16）：**头条图片原图 + 剪贴板一次性消费 + 文件名顿号合法化 + SPA 辅助栏目补全 + 解析失败温和兜底**（本版正式发布）。
   - 改动文件：`src/converter.ts`、`src/images.ts`、`src/clipboard.ts`、`src/clipper.ts`、`main.ts`、`src/filename.ts`、`src/generic.ts`、`src/types.ts`、`tests/run.mjs`、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
