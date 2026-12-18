@@ -61,6 +61,38 @@ export function wechatOriginalImageUrl(url: string): string {
 }
 
 /**
+ * 头条图片 CDN 归一化到原图（v1.0.14）。
+ * p*-sign.toutiaoimg.com 的图片 URL 路径末段是 tplv 处理模板，
+ * 如 `~tplv-shrink:1024:1536.jpeg`、`~tplv-tt-post:640:360.jpeg`，
+ * 这些是缩放/压缩派生图，下载后明显发糊。`~tplv-obj.image` 是头条系
+ * 通用「原始对象」模板。只替换路径末段的模板、保留 query 里的签名参数。
+ * 注意：签名可能绑定原 path，改模板后 CDN 可能返回 403，所以调用方必须
+ * 失败回退原 URL（见 imageDownloadCandidates）。
+ */
+export function toutiaoOriginalImageUrl(url: string): string {
+  if (!/^https?:\/\/(?:[a-z0-9-]+\.)*toutiaoimg\.com\//i.test(url)) return url;
+  const q = url.indexOf("?");
+  const path = q < 0 ? url : url.slice(0, q);
+  const query = q < 0 ? "" : url.slice(q);
+  if (!/~tplv-/i.test(path)) return url;
+  return path.replace(/~tplv-[^/?]*$/i, "~tplv-obj.image") + query;
+}
+
+/**
+ * 下载图片时的候选 URL 列表（按优先级），供逐个尝试 + 失败回退：
+ * - 头条系：先试原图（去缩放模板），失败回退原始 URL
+ * - 微信：沿用 /0 原图（单一候选，失败保留外链）
+ * - 其它站点：原 URL
+ */
+export function imageDownloadCandidates(url: string): string[] {
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*toutiaoimg\.com\//i.test(url)) {
+    const original = toutiaoOriginalImageUrl(url);
+    return original === url ? [url] : [original, url];
+  }
+  return [wechatOriginalImageUrl(url)];
+}
+
+/**
  * v1.0.11：提取 <pre> 代码块为 Markdown 围栏，并用占位符替代原 html。
  * 代码块里的缩进与换行必须原样保留（Python / Shell 靠它们表达结构），
  * 所以要在 inline() 之前抽走，避免被后续的标签清理与空白折叠压平。

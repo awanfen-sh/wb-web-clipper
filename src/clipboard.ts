@@ -15,6 +15,7 @@ export interface ClipboardReadResult {
 
 interface CapacitorClipboardPlugin {
   read?: () => Promise<{ value?: string; type?: string }>;
+  write?: (options: { string: string }) => Promise<void>;
 }
 
 interface CapacitorGlobal {
@@ -65,6 +66,36 @@ export async function readClipboardText(): Promise<ClipboardReadResult> {
   }
 
   return { text: "", source: "none" };
+}
+
+/**
+ * 写剪贴板文本（用于「片段已剪藏后消费锚点」，防止下次分享重复裁剪）。
+ * Capacitor 原生 write 优先（安卓 WebView 下标准 API 在分享面板点击时不可靠，
+ * 与 read 对称），失败再退回 navigator.clipboard.writeText。
+ * 全部失败返回 false，由调用方静默处理，绝不影响剪藏主流程。
+ */
+export async function writeClipboardText(text: string): Promise<boolean> {
+  try {
+    const capacitor = (globalThis as typeof globalThis & { Capacitor?: CapacitorGlobal })
+      .Capacitor;
+    const plugin = capacitor?.Plugins?.Clipboard;
+    if (plugin && typeof plugin.write === "function") {
+      await plugin.write.call(plugin, { string: text });
+      return true;
+    }
+  } catch {
+    // 原生桥不可用，继续尝试标准 API
+  }
+  try {
+    const nav = typeof navigator !== "undefined" ? navigator : undefined;
+    if (nav?.clipboard && typeof nav.clipboard.writeText === "function") {
+      await nav.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // 标准 API 被拒绝
+  }
+  return false;
 }
 
 /**

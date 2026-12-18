@@ -17,7 +17,7 @@ import {
   type NoteImage,
 } from "./src/images";
 import { ImageContextMenuInjector } from "./src/image-context-menu";
-import { isUrlOnlyClipboard, readClipboardText } from "./src/clipboard";
+import { isUrlOnlyClipboard, readClipboardText, writeClipboardText } from "./src/clipboard";
 
 /** 输入链接的弹窗（移动端没有剪贴板命令时使用） */
 class UrlInputModal extends Modal {
@@ -310,6 +310,12 @@ export default class ToutiaoClipperPlugin extends Plugin {
         clipboardText
       );
       await this.finishClip(result);
+      // 片段已按剪贴板锚点裁剪成笔记：移动端清空剪贴板，防止下次分享
+      // 读到同一段残留文字、把全文又裁成相同片段（桌面端不动，避免打断复制粘贴）。
+      // 未发生裁剪则不写；清空失败静默处理。
+      if (result.narrowed && Platform.isMobile) {
+        await writeClipboardText("");
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       new Notice(`网页剪藏失败：${msg}`);
@@ -400,7 +406,7 @@ export default class ToutiaoClipperPlugin extends Plugin {
         // 打开失败不影响通知与已写入的笔记
       }
     }
-    notifySuccess(this.settings, result.title);
+    notifySuccess(this.settings, result.title, result.parseFailed);
   }
 
   /**

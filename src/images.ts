@@ -1,6 +1,6 @@
 import { App, TFile, normalizePath, requestUrl } from "obsidian";
 import { sanitizeName, clampFilenameLength, DEFAULT_FILENAME_LENGTH } from "./filename";
-import { wechatOriginalImageUrl } from "./converter";
+import { imageDownloadCandidates } from "./converter";
 import { resolveSaveFolder } from "./settings";
 import type { ToutiaoClipperSettings } from "./settings";
 
@@ -414,10 +414,23 @@ export async function saveImages(
   );
   for (const img of targets) {
     try {
-      // 微信正文外链默认是 /640 缩略图，下载时兜底归一化到 /0 原图，
-      // 让旧笔记里已存的缩略图链接重下后也能拿到原图（大屏不再发糊）。
-      const fetchUrl = wechatOriginalImageUrl(img.url);
-      const resp = await requestUrl({ url: fetchUrl, method: "GET" });
+      // 图片下载 URL 候选（v1.0.14）：
+      //  - 微信 /640 缩略图归一化到 /0 原图（旧行为）；
+      //  - 头条 p*-sign.toutiaoimg.com 的 ~tplv-* 缩放模板换成 ~tplv-obj.image 原图；
+      //    原图 URL 的签名可能失效 → 失败时逐个回退原 URL，绝不因改 URL 导致裂图。
+      // 逐个尝试，第一个成功的作为实际下载 URL。
+      let resp: Awaited<ReturnType<typeof requestUrl>> | null = null;
+      let fetchUrl = img.url;
+      for (const candidate of imageDownloadCandidates(img.url)) {
+        try {
+          resp = await requestUrl({ url: candidate, method: "GET" });
+          fetchUrl = candidate;
+          break;
+        } catch {
+          // 该候选失败，尝试下一个
+        }
+      }
+      if (!resp) throw new Error("all image url candidates failed");
       const rawHeaders = (resp.headers || {}) as Record<string, string>;
       const contentType =
         rawHeaders["content-type"] || rawHeaders["Content-Type"] || "";

@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.13**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.14**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,18 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.14**（2026-12-16）：**头条图片原图 + 剪贴板一次性消费 + 文件名顿号合法化 + SPA 辅助栏目补全 + 解析失败温和兜底**（本版正式发布）。
+  - 改动文件：`src/converter.ts`、`src/images.ts`、`src/clipboard.ts`、`src/clipper.ts`、`main.ts`、`src/filename.ts`、`src/generic.ts`、`src/types.ts`、`tests/run.mjs`、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。
+  - 头条图片：`converter.ts` 新增 `toutiaoOriginalImageUrl()`，把 `p*-sign.toutiaoimg.com` 的 `~tplv-shrink/tt-post:W:H` 缩放模板换成 `~tplv-obj.image` 原图模板，保留签名 query；`images.ts` 下载改为候选逐个尝试，原图优先、失败自动回退原 URL，避免裂图。微信 `/0` 原图逻辑不变。
+  - 剪贴板一次性消费：`clipboard.ts` 新增 `writeClipboardText()`（Capacitor 原生 `Clipboard.write` 优先、`navigator.writeText` 兜底）；`clipToVault()` 回传 `narrowed` 标志，仅当确实把全文裁成片段时，在**移动端**写空串清空剪贴板，桌面端/未裁剪/写入失败均不动，防止二次分享重复用旧片段裁剪。
+  - 文件名：`filename.ts` 合法字符集加入顿号「、」，笔记名与图片名共用规则，均保留顿号。
+  - SPA 辅助栏目（中科大式个人主页）：`generic.ts` 在原「论文数组」兜底之外，新增对打包 JS 里模板字符串/对象字面量的通用提取——`ck`（个人信息：姓名/邮箱/单位，中英文合并 + 主页链接）、`dk`（教学：中英文课程名）、`fk`（公告：中文优先的双语文本）、`PS`（栏目名做小标题 + 博士学位论文标题）、`sk`（合作者主页）、`ik`（关键词）。栏目名取自 `PS` 的中文标签，找不到时用通用 fallback，不影响其它站点。真实中科大主页验证：由 11227 字提升到 15058 字，7 个栏目全部提取。
+  - 解析失败温和兜底：`types.ts` 的 `ParsedArticle` 新增可选 `parseFailed` / `parseError`；`clipToVault()` 捕获 `fetchArticle()` 异常后不再弹错误，改用 `articleFromPlainText()` 保存分享的原始文本 + 链接，并在笔记顶部写入 `[!warning] 自动解析失败` 标记（便于统计哪些页面需改进）；`ClipResult` 回传 `parseFailed`，`finishClip()` 据此让 `notifySuccess()` 显示温和文案「已保存原始内容：…（正文自动解析失败，已保留文本与链接）」，不再使用「网页剪藏失败」错误弹窗。
+  - 文档变更：README / 使用手册 / history 版本头与 zip 名同步 v1.0.14，第九节新增本条，版本文件升 v1.0.14。
+  - 验证：`npm run build` 通过；`npm test` **288 项全通过**（原 271 + 新增 17 项：头条 URL 归一化/候选回退、写剪贴板三路径、移动端清空/不清空、顿号保留、SPA 辅助栏目 9 项、兜底标记 2 项、温和通知 3 项）；另用真实中科大 bundle 端到端验证通过。
+  - 发布：版本保持 v1.0.14（未发布前沿用同一版本号）；新建 tag `1.0.14`，上传 `main.js`、`manifest.json`、`styles.css` 与 `wb-web-clipper-v1.0.14.zip`。
+  - 约定：后续无明确指令的修改，默认自动升最小版本号（patch+1）。
 
 - **v1.0.13**（2026-12-15）：**捐赠收款码换新 + 长按保存到相册 + 文案更新**。
   - 改动文件：`src/donate-image-data.ts`、`src/donate-modal.ts`、`styles.css`、`tests/run.mjs`、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`、`使用手册.md`、`history.md`（本文）。

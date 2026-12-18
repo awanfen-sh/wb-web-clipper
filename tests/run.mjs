@@ -35,7 +35,7 @@ async function loadTsWithObsidianStub(name, opts = {}) {
   const stub = path.join(buildDir, stubName);
   fs.writeFileSync(
     stub,
-    "export class Notice { constructor(m){ this.message=m; } }\n" +
+    "export class Notice { constructor(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } }\n" +
       "export const normalizePath = p => p;\n" +
       "export class TFile {}\n" +
       "export class App {}\n" +
@@ -56,11 +56,11 @@ async function loadTsWithObsidianStub(name, opts = {}) {
 }
 
 const { extractArticleId, extractArticleIdFromHtml, isToutiaoShare, isZhihuUrl, isSupportedShare, isPlainTextClip, hasWebUrl, extractZhihuTarget, extractFirstUrl, looksLikeShareText, extractShareUrl } = await loadTs("parser");
-const { htmlToMarkdown, wechatOriginalImageUrl } = await loadTs("converter");
+const { htmlToMarkdown, wechatOriginalImageUrl, toutiaoOriginalImageUrl, imageDownloadCandidates } = await loadTs("converter");
 const { narrowMarkdownByClipboard } = await loadTs("clipboard-match");
-const { readClipboardText, isUrlOnlyClipboard } = await loadTs("clipboard");
+const { readClipboardText, writeClipboardText, isUrlOnlyClipboard } = await loadTs("clipboard");
 const { buildFilename, firstSentence, uniquePath } = await loadTs("filename");
-const { buildFrontmatter, buildNoteContent, shouldDownloadImages } = await loadTsWithObsidianStub("clipper");
+const { buildFrontmatter, buildNoteContent, shouldDownloadImages, notifySuccess } = await loadTsWithObsidianStub("clipper");
 const { pickArticleHtml, extractArticleFromPage, extractTitleFromPage, deriveTitle, formatDateTime, buildAuthor } = await loadTsWithObsidianStub("fetcher");
 const { DEFAULT_SETTINGS, migrateLegacySettings, resolveSaveFolder } = await loadTsWithObsidianStub("settings", { tag: "settings" });
 const { ToutiaoClipperSettingTab: SettingTabForTest } = await loadTsWithObsidianStub("settings", { tag: "settings-ui" });
@@ -214,6 +214,33 @@ check("微信URL归一化：已是 /0 不变、非微信域名不变、http 微�
     "http 微信也归一化"
   );
 });
+// v1.0.14：头条 ~tplv-* 缩放模板归一化到原图，保留 query 签名
+check("头条图片URL：~tplv 缩放模板归一化为 ~tplv-obj.image、保留签名 query", () => {
+  const src = "https://p3-sign.toutiaoimg.com/tos-cn-i-ezhpy3drpa/9a85fd~tplv-shrink:1024:1536.jpeg?_iz=97245&x-signature=abc%3D";
+  assert.equal(
+    toutiaoOriginalImageUrl(src),
+    "https://p3-sign.toutiaoimg.com/tos-cn-i-ezhpy3drpa/9a85fd~tplv-obj.image?_iz=97245&x-signature=abc%3D"
+  );
+  assert.equal(
+    toutiaoOriginalImageUrl("https://p6-sign.toutiaoimg.com/x/y~tplv-tt-post:640:360.jpeg?z=1"),
+    "https://p6-sign.toutiaoimg.com/x/y~tplv-obj.image?z=1"
+  );
+});
+check("头条归一化：非头条域名/无 tplv/其他站点不受影响", () => {
+  assert.equal(toutiaoOriginalImageUrl("https://x.com/a~tplv-shrink:1:1.jpeg"), "https://x.com/a~tplv-shrink:1:1.jpeg", "非头条不动");
+  const plain = "https://p3.toutiaoimg.com/x/y.jpg?q=1";
+  assert.equal(toutiaoOriginalImageUrl(plain), plain, "无 tplv 模板不变");
+});
+check("图片下载候选：头条原图优先、失败回退原 URL；微信沿用 /0 原图", () => {
+  const tt = "https://p3-sign.toutiaoimg.com/x/y~tplv-shrink:1024:1536.jpeg?sig=1";
+  assert.deepEqual(imageDownloadCandidates(tt), [
+    "https://p3-sign.toutiaoimg.com/x/y~tplv-obj.image?sig=1",
+    tt,
+  ], "头条：原图在前，原 URL 兜底");
+  const wx = "https://mmbiz.qpic.cn/a/b/640?x=1";
+  assert.deepEqual(imageDownloadCandidates(wx), ["https://mmbiz.qpic.cn/a/b/0?x=1"], "微信单一 /0 原图");
+  assert.deepEqual(imageDownloadCandidates("https://x.com/a.jpg"), ["https://x.com/a.jpg"], "其它站点原 URL");
+});
 check("converter 正文 img 用 /640 时提取为 /0 原图", () => {
   const md = htmlToMarkdown('<p>正文</p><p><img data-src="https://mmbiz.qpic.cn/sz_mmbiz_png/AAAA/640?wx_fmt=png&amp;from=appmsg"></p>');
   assert.match(md, /!\[\]\(https:\/\/mmbiz\.qpic\.cn\/sz_mmbiz_png\/AAAA\/0\?wx_fmt=png&from=appmsg\)/);
@@ -224,7 +251,7 @@ console.log("\n[3] 文件名规则");
 check("标题优先", () => assert.equal(buildFilename("如何剪藏文章", "正文第一句。"), "如何剪藏文章"));
 check("无标题用首句（末尾句号去掉）", () => assert.equal(buildFilename("", "今天天气不错，适合出门。后文"), "今天天气不错，适合出门"));
 check("非合法字符直接删除 + 首尾只留中英文数字", () => {
-  assert.equal(buildFilename("如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，", "正文"), "如何正确炸好一盘花生米原理实操火候细节，一篇讲透");
+  assert.equal(buildFilename("如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，", "正文"), "如何正确炸好一盘花生米原理、实操、火候、细节，一篇讲透");
   assert.equal(buildFilename("标题。！？", "正文"), "标题");
   assert.equal(buildFilename("Hello, world!", "正文"), "Hello, world");
   assert.equal(buildFilename("，，标题，", "正文"), "标题");
@@ -235,7 +262,7 @@ check("成对符号（引号/书名号/括号等）直接删除，不折叠为�
   assert.equal(buildFilename('"引号"包裹', "正文"), "引号包裹", "双引号直接删除");
   assert.equal(buildFilename("「书名号」和『双』", "正文"), "书名号和双", "直角引号直接删除");
   assert.equal(buildFilename("[方括号]与{花括号}", "正文"), "方括号与花括号", "方/花括号直接删除");
-  assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据报道，事件详情", "单引号/尖括号/圆括号直接删除；中文逗号合法保留，顿号属非合法字符删除");
+  assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据报道，事件详情", "单引号/尖括号/圆括号直接删除；中文逗号合法保留");
 });
 check("删除网址与邮箱整段（不留逗号占位）", () => {
   assert.equal(buildFilename("教程 https://a.com/b 总结", "正文"), "教程 总结");
@@ -243,10 +270,11 @@ check("删除网址与邮箱整段（不留逗号占位）", () => {
   assert.equal(buildFilename("见 www.example.com 详情", "正文"), "见 详情");
   assert.equal(buildFilename("看这里https://a.com这篇文章", "正文"), "看这里这篇文章");
 });
-check("合法字符集保留：- _ . , 与中文逗号", () => {
+check("合法字符集保留：- _ . , 中文逗号与顿号、", () => {
   assert.equal(buildFilename("WorkBuddy必装12个技能", "正文"), "WorkBuddy必装12个技能");
   assert.equal(buildFilename("a_b-c.d", "正文"), "a_b-c.d");
   assert.equal(buildFilename("标题,v1.2_最终版", "正文"), "标题,v1.2_最终版");
+  assert.equal(buildFilename("原理、实操、火候", "正文"), "原理、实操、火候", "顿号属合法字符，保留");
 });
 check("截断后落在符号/空格上再清理首尾", () => {
   const name = "汉".repeat(49) + "，后文";
@@ -349,6 +377,25 @@ check("created 按默认格式输出（中间单空格）", () => {
 check("formatDateTime 默认格式仍精确到秒", () => {
   assert.equal(formatDateTime(0), "1970-01-01 08:00:00");
   assert.equal(formatDateTime(1796189877 * 1000), "2026-12-02 13:37:57");
+});
+check("正文解析失败兜底：笔记顶部写入「自动解析失败」标记，保留原始文本", () => {
+  const note = buildNoteContent(
+    {
+      ...testArticle,
+      markdown: "原始分享文本 https://example.com/a",
+      parseFailed: true,
+      parseError: "未抓取到正文",
+    },
+    "测试文章",
+    baseSettings
+  );
+  assert.match(note, /自动解析失败/);
+  assert.match(note, /原始分享文本/);
+  assert.match(note, /https:\/\/example\.com\/a/);
+});
+check("正常笔记不含「自动解析失败」标记", () => {
+  const note = buildNoteContent(testArticle, "测试文章", baseSettings);
+  assert.ok(!note.includes("自动解析失败"));
 });
 
 console.log("\n[5] 正文多源兜底");
@@ -911,7 +958,8 @@ check("图片名复用笔记名规则：删网址邮箱、非合法字符删除�
   assert.ok(!name.includes("http"), "图片名不应含网址");
   assert.ok(!name.includes("@"), "图片名不应含邮箱");
   assert.ok(name.includes("实操") && name.includes("细节"), "中文正文应保留");
-  assert.ok(!/[：、！]/.test(name), "非合法符号应删除");
+  assert.ok(!/[：！]/.test(name), "非合法符号应删除");
+  assert.ok(name.includes("实操、细节"), "顿号属合法字符，图片名同样保留");
   assert.match(name, /-1\.jpg$/, "数字序号后缀");
   // 数字与空格保留
   const name2 = buildImageFilename(url, "WorkBuddy 必装12个技能", "jpg", "${notename}-${unique}", 80);
@@ -2246,6 +2294,67 @@ await checkAsync("通用通道提取微信公众号标题/作者/时间/正文",
   assert.match(article.markdown, /第一反应都是肠粉/);
   assert.equal(article.sourceName, "mp.weixin.qq.com");
 });
+// SPA 空壳页：正文是前端渲染的，服务端 HTML 只有 <div id="app">，
+// 正文数据内嵌在打包 JS 的 JSON.parse(`...`) 里（如学术主页的论文列表）。
+const spaHtml = `<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<title>Renjie Chen's Homepage</title>
+<script type="module" crossorigin src="/~renjiec/assets/app-ABC.js"></script>
+</head><body><div id="app"></div></body></html>`;
+const spaJs = `var uk=JSON.parse(\`[{"id":"toro","title":{"en":"TORO Curves","zh":"TORO曲线：极大曲率控制的插值曲线"},"authors":"Bowen Jiang, Renjie Chen","venue":"ACM Trans. Graph.","year":"2026","abstract":{"en":"We introduce TORO curves","zh":"我们提出TORO曲线，一种新型连续插值样条族"},"publisher_link":"https://dl.acm.org/doi/10.1145/1"},{"id":"agc","title":{"en":"Anisotropic Green Coordinates","zh":"各向异性格林坐标"},"authors":"Renjie Chen","venue":"ACM TOG","year":"2025","abstract":{"zh":"研究空间变形中的各向异性"},"publisher_link":"https://dl.acm.org/doi/10.1145/2"}]\`);var PS={pubs_title:"论文",nav_teaching:"教学",nav_announcements:"公告",pubs_phd_thesis:"博士学位论文",pubs_phd_thesis_title:"内容敏感的图像重映射算法研究, 浙江大学, 2010年6月"};var ck=\`name: Renjie Chen|陈仁杰\\r\\nemail: renjiec at ustc.edu.cn\\r\\naffiliation1: USTC|中国科学技术大学|http://en.ustc.edu.cn\\r\\n\`;var dk=\`Computer Aided Geometric Design|计算机辅助几何设计|cagd2026|EditPen\\r\\nMathematical Modelling|数学建模|mm2026|Notebook\\r\\n\`;var fk=\`en:We have openings for postdoc positions.\\r\\nzh:我们现有博士后职位空缺，欢迎联系。\\r\\n\`;var sk={"Ligang Liu":"http://staff.ustc.edu.cn/~lgliu/","Craig Gotsman":"https://example.com/gotsman"};var ik=["Geometry Processing","Geometric Modeling"];`;
+const { fetchGenericArticle: fetchSpa } = await loadTsWithObsidianStub("generic", {
+  tag: "generic-spa",
+  requestUrlCode:
+    `export const requestUrl = async ({url}) => {\n` +
+    `  if (/\\.js(\\?|$)/.test(url)) return {status:200, text:${JSON.stringify(spaJs)}, headers:{}};\n` +
+    `  return {status:200, text:${JSON.stringify(spaHtml)}, headers:{}};\n` +
+    `};\n`,
+});
+await checkAsync("SPA 空壳页：从打包 JS 的 JSON.parse 数据提取论文正文", async () => {
+  const article = await fetchSpa("http://staff.ustc.edu.cn/~renjiec/");
+  assert.equal(article.title, "Renjie Chen's Homepage");
+  assert.match(article.markdown, /TORO曲线/);
+  assert.match(article.markdown, /Bowen Jiang, Renjie Chen/);
+  assert.match(article.markdown, /各向异性格林坐标/);
+  assert.match(article.markdown, /我们提出TORO曲线/);
+  assert.match(article.markdown, /dl\.acm\.org\/doi/);
+});
+await checkAsync("SPA 辅助栏目：从 ck/dk/fk 提取个人信息、教学、公告", async () => {
+  const article = await fetchSpa("http://staff.ustc.edu.cn/~renjiec/");
+  assert.match(article.markdown, /## 个人信息/);
+  assert.match(article.markdown, /陈仁杰（Renjie Chen）/);
+  assert.match(article.markdown, /邮箱：renjiec at ustc\.edu\.cn/);
+  assert.match(article.markdown, /中国科学技术大学（USTC） \[链接\]/);
+  assert.match(article.markdown, /## 教学/);
+  assert.match(article.markdown, /计算机辅助几何设计（Computer Aided Geometric Design）/);
+  assert.match(article.markdown, /数学建模（Mathematical Modelling）/);
+  assert.match(article.markdown, /## 公告/);
+  assert.match(article.markdown, /我们现有博士后职位空缺/);
+  assert.ok(!article.markdown.includes("We have openings"), "中文优先时不输出英文招聘");
+});
+await checkAsync("SPA 辅助栏目：栏目名 PS 作小标题 + 博士论文 + 合作者 + 关键词", async () => {
+  const article = await fetchSpa("http://staff.ustc.edu.cn/~renjiec/");
+  assert.match(article.markdown, /## 论文/, "pubs_title 作为论文段小标题");
+  assert.match(article.markdown, /## 博士学位论文/);
+  assert.match(article.markdown, /内容敏感的图像重映射算法研究, 浙江大学, 2010年6月/);
+  assert.match(article.markdown, /## 合作者/);
+  assert.match(article.markdown, /\[Ligang Liu\]\(http:\/\/staff\.ustc\.edu\.cn\/~lgliu\/\)/);
+  assert.match(article.markdown, /## 关键词/);
+  assert.match(article.markdown, /Geometry Processing、Geometric Modeling/);
+});
+const { fetchGenericArticle: fetchSpaFail } = await loadTsWithObsidianStub("generic", {
+  tag: "generic-spa-fail",
+  requestUrlCode:
+    `export const requestUrl = async ({url}) => {\n` +
+    `  if (/\\.js(\\?|$)/.test(url)) return {status:200, text:"var x=1;", headers:{}};\n` +
+    `  return {status:200, text:${JSON.stringify(spaHtml)}, headers:{}};\n` +
+    `};\n`,
+});
+await checkAsync("SPA 空壳页 JS 无可用数据时仍报未抓取到正文", async () => {
+  await assert.rejects(
+    () => fetchSpaFail("http://example.com/"),
+    /未抓取到正文/
+  );
+});
 const { fetchArticle: fetchArticleGeneric } = await loadTsWithObsidianStub("fetcher", {
   tag: "fetcher-generic",
   requestUrlCode:
@@ -2627,7 +2736,7 @@ fs.writeFileSync(mainObsStub,
 );
 const clipperStub = path.join(buildDir, "clipper_stub_main.mjs");
 fs.writeFileSync(clipperStub,
-  "export const clipToVault = async (app,settings,input,replaceFile,downloadImages,clipboardText) => { globalThis.__clipInput=input; globalThis.__clipDownload=!!downloadImages; globalThis.__clipboardText=clipboardText; return { file:{}, article:{}, title:'t' }; };\n" +
+  "export const clipToVault = async (app,settings,input,replaceFile,downloadImages,clipboardText) => { globalThis.__clipInput=input; globalThis.__clipDownload=!!downloadImages; globalThis.__clipboardText=clipboardText; return { file:{}, article:{}, title:'t', narrowed: !!globalThis.__clipNarrowed }; };\n" +
   "export const notifySuccess = (settings,title) => { globalThis.__notified='已剪藏：'+title; };\n"
 );
 const imagesStub = path.join(buildDir, "images_stub_main.mjs");
@@ -3175,6 +3284,57 @@ await checkAsync("剪贴板读取被拒 → 传空串，按整篇剪藏处理", 
     else delete globalThis.navigator.clipboard;
   }
 });
+await checkAsync("片段裁剪成功后（移动端）清空剪贴板，防止下次重复裁剪", async () => {
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+  const capDesc = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
+  let writes = [];
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      readText: async () => "用户复制的正文片段",
+      writeText: async (t) => { writes.push(t); },
+    },
+  });
+  Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: undefined });
+  try {
+    globalThis.__clipNarrowed = true;
+    globalThis.__shareClipCb("https://example.com/a", false);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(writes, [""], "narrowed 且移动端应写空串清空剪贴板");
+  } finally {
+    globalThis.__clipNarrowed = false;
+    if (navDesc) Object.defineProperty(globalThis.navigator, "clipboard", navDesc);
+    else delete globalThis.navigator.clipboard;
+    if (capDesc) Object.defineProperty(globalThis, "Capacitor", capDesc);
+    else delete globalThis.Capacitor;
+  }
+});
+await checkAsync("未发生裁剪时不清空剪贴板", async () => {
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+  const capDesc = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
+  let writes = [];
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      readText: async () => "无关的残留文字",
+      writeText: async (t) => { writes.push(t); },
+    },
+  });
+  Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: undefined });
+  try {
+    globalThis.__clipNarrowed = false;
+    globalThis.__shareClipCb("https://example.com/a", false);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(writes, [], "未裁剪不应写剪贴板");
+  } finally {
+    if (navDesc) Object.defineProperty(globalThis.navigator, "clipboard", navDesc);
+    else delete globalThis.navigator.clipboard;
+    if (capDesc) Object.defineProperty(globalThis, "Capacitor", capDesc);
+    else delete globalThis.Capacitor;
+  }
+});
 await checkAsync("标准 API 被拒时回退 Capacitor 原生剪贴板（安卓非手势场景）", async () => {
   const navDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
   const capDesc = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
@@ -3216,6 +3376,59 @@ await checkAsync("标准 API 与 Capacitor 都失败 → 返回空串", async ()
     const result = await readClipboardText();
     assert.equal(result.text, "");
     assert.equal(result.source, "none");
+  } finally {
+    if (navDesc) Object.defineProperty(globalThis.navigator, "clipboard", navDesc);
+    else delete globalThis.navigator.clipboard;
+    if (capDesc) Object.defineProperty(globalThis, "Capacitor", capDesc);
+    else delete globalThis.Capacitor;
+  }
+});
+await checkAsync("写剪贴板：Capacitor write 优先，写入空串成功", async () => {
+  const capDesc = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
+  let written = null;
+  Object.defineProperty(globalThis, "Capacitor", {
+    configurable: true,
+    value: { Plugins: { Clipboard: { write: async (o) => { written = o.string; } } } },
+  });
+  try {
+    const ok = await writeClipboardText("");
+    assert.equal(ok, true);
+    assert.equal(written, "", "应写入空串消费锚点");
+  } finally {
+    if (capDesc) Object.defineProperty(globalThis, "Capacitor", capDesc);
+    else delete globalThis.Capacitor;
+  }
+});
+await checkAsync("写剪贴板：Capacitor 不可用回退 navigator.writeText", async () => {
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+  const capDesc = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
+  let written = null;
+  Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: undefined });
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (t) => { written = t; } },
+  });
+  try {
+    const ok = await writeClipboardText("标记");
+    assert.equal(ok, true);
+    assert.equal(written, "标记");
+  } finally {
+    if (navDesc) Object.defineProperty(globalThis.navigator, "clipboard", navDesc);
+    else delete globalThis.navigator.clipboard;
+    if (capDesc) Object.defineProperty(globalThis, "Capacitor", capDesc);
+    else delete globalThis.Capacitor;
+  }
+});
+await checkAsync("写剪贴板：两条路都不可用返回 false（静默）", async () => {
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+  const capDesc = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
+  Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: undefined });
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async () => { throw new Error("denied"); } },
+  });
+  try {
+    assert.equal(await writeClipboardText(""), false);
   } finally {
     if (navDesc) Object.defineProperty(globalThis.navigator, "clipboard", navDesc);
     else delete globalThis.navigator.clipboard;
@@ -3468,5 +3681,25 @@ await checkAsync("标准 API 与 Capacitor 都失败 → 返回空串", async ()
     assert.ok(!md.includes(wxUrl), "外链应被替换");
   });
 }
+
+// v1.0.14：兜底场景下通知改为温和文案，不再弹出「剪藏失败」
+check("正常剪藏通知仍为「已剪藏」", () => {
+  globalThis.__stubNotices = [];
+  notifySuccess({ ...baseSettings, showNotice: true }, "测试文章", false);
+  assert.ok(globalThis.__stubNotices.some((n) => /已剪藏：测试文章/.test(n)));
+});
+check("解析失败兜底通知为温和文案，不含「失败」弹窗", () => {
+  globalThis.__stubNotices = [];
+  notifySuccess({ ...baseSettings, showNotice: true }, "测试文章", true);
+  const msg = globalThis.__stubNotices[0] || "";
+  assert.match(msg, /已保存原始内容/);
+  assert.match(msg, /正文自动解析失败/);
+  assert.ok(!/网页剪藏失败/.test(msg), "不应使用旧的失败错误弹窗文案");
+});
+check("showNotice 关闭时不弹任何通知", () => {
+  globalThis.__stubNotices = [];
+  notifySuccess({ ...baseSettings, showNotice: false }, "测试文章", true);
+  assert.equal(globalThis.__stubNotices.length, 0);
+});
 
 console.log(`\n完成：${passed} 项通过\n`);

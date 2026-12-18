@@ -313,6 +313,309 @@ function articleDescriptionFallback(
   return imagesFirst ? imageHtml + textHtml : textHtml + imageHtml;
 }
 
+/**
+ * 还原 JS 模板字符串里的转义，使其成合法 JSON。
+ * bundle 里的数据写成 JSON.parse(`[...]`)，模板字符串中带 \\" 与 \` 等转义，
+ * 直接 JSON.parse 原文字节会失败，需先把 JS 层的双反斜杠引号还原为 JSON 的 \"。
+ */
+function unescapeTemplateJson(raw: string): string {
+  return raw
+    .replace(/\\\\"/g, '\\"')
+    .replace(/\\\\`/g, "`")
+    .replace(/\\\\\\\\/g, "\\");
+}
+
+/** 取对象某字段的中文或英文字符串值；字段可能是字符串或 {zh,en} 对象 */
+function valueText(v: unknown): string {
+  if (typeof v === "string") return v.trim();
+  if (v && typeof v === "object") {
+    const rec = v as Record<string, unknown>;
+    const zh = rec.zh;
+    if (typeof zh === "string" && zh.trim()) return zh.trim();
+    const en = rec.en;
+    if (typeof en === "string" && en.trim()) return en.trim();
+  }
+  return "";
+}
+
+/**
+ * 把 JSON.parse(`[...]`) 提取出的对象数组转成 Markdown 段落。
+ * 只接受「看起来像内容条目」的数组（对象含 title / 中文摘要 / 作者等字段），
+ * 避免把框架配置数组误当正文。返回空串表示不是可用内容。
+ */
+function structuredArrayToMarkdown(data: unknown): string {
+  if (!Array.isArray(data) || data.length === 0) return "";
+  const blocks: string[] = [];
+  let contentHits = 0;
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const title = valueText(rec.title);
+    const authors = valueText(rec.authors) || valueText(rec.author);
+    const venue = valueText(rec.venue);
+    const year = valueText(rec.year);
+    const summary = valueText(rec.summary) || valueText(rec.abstract);
+    const link = typeof rec.publisher_link === "string" ? rec.publisher_link.trim() : "";
+    if (title || summary) contentHits += 1;
+    const lines: string[] = [];
+    if (title) lines.push(`**${title}**`);
+    const meta = [authors, venue, year].filter(Boolean).join(" · ");
+    if (meta) lines.push(meta);
+    if (summary) lines.push(summary);
+    if (link && /^https?:\/\//i.test(link)) lines.push(`[原文链接](${link})`);
+    if (lines.length) blocks.push(lines.join("  \n"));
+  }
+  // 至少 2 条命中内容字段，才认为是数据而非配置数组
+  if (contentHits < 2 || blocks.length === 0) return "";
+  return blocks.join("\n\n");
+}
+
+/**
+ * SPA（前端渲染）兜底：页面 HTML 是空壳（无正文容器）时，正文往往内嵌在
+ * 打包的 JS 里，例如 `uk=JSON.parse(`[{...论文数据...}]`)`。这里抓取页面引用的
+ * module JS，提取所有 JSON.parse(`...`) 字面量，能解析成内容数组的转成 Markdown。
+ * 通用规则，不针对具体站点；找不到可用数据返回空串，由调用方保留原报错。
+ */
+async function spaBundleToMarkdown(html: string, pageUrl: string): Promise<string> {
+  const srcs: string[] = [];
+  const re = /<script[^>]+type=["']module["'][^>]+src=["']([^"']+)["']/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) srcs.push(m[1]);
+  // 也兼容 src 在 type 之前的写法
+  const re2 = /<script[^>]+src=["']([^"']+)["'][^>]+type=["']module["']/gi;
+  while ((m = re2.exec(html))) srcs.push(m[1]);
+  if (srcs.length === 0) return "";
+
+  const bt = "`";
+  const out: string[] = [];
+  for (const src of srcs.slice(0, 4)) {
+    let jsUrl = "";
+    try {
+      jsUrl = new URL(src, pageUrl).toString();
+    } catch {
+      continue;
+    }
+    try {
+      const resp = await requestUrl({
+        url: jsUrl,
+        method: "GET",
+        headers: { "User-Agent": UA },
+      });
+      if (resp.status >= 400) continue;
+      const js = typeof resp.text === "string" ? resp.text : "";
+      if (!js) continue;
+
+      // 辅助栏目（个人信息 / 教学 / 招聘 / 博士论文 / 合作者 / 关键词）
+      const aux = spaAuxToMarkdown(js);
+      if (aux) out.push(aux);
+
+      // 栏目名映射：给论文段落一个中文小标题（若 PS 里有 pubs_title）
+      const ps = stringFieldsFromLiteral(literalVar(js, "PS", "{"));
+      const pubTitle = ps.pubs_title;
+      const pubs: string[] = [];
+      const litRe = new RegExp("JSON\\.parse\\(" + bt + "([\\s\\S]*?)" + bt + "\\)", "g");
+      let lit: RegExpExecArray | null;
+      while ((lit = litRe.exec(js))) {
+        const md = structuredArrayToMarkdown(safeParseJson(unescapeTemplateJson(lit[1])));
+        if (md) pubs.push(md);
+      }
+      if (pubs.length) {
+        out.push(pubTitle ? `## ${pubTitle}\n\n${pubs.join("\n\n")}` : pubs.join("\n\n"));
+      }
+    } catch {
+      // 单个 JS 抓取失败不影响其它尝试
+    }
+  }
+  return out.join("\n\n");
+}
+
+/** JSON.parse 容错版：失败返回 null，不抛异常 */
+function safeParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 中科大式个人主页（SPA）除论文数组外，正文还散落在若干模板字符串变量里：
+ *   ck=`name: 英文|中文\r\nemail: ...`   个人信息（key: 英文|中文|URL，\r\n 分隔）
+ *   dk=`课程英文|课程中文|code|icon\r\n…` 教学经历
+ *   fk=`en:...\r\nzh:...`               招聘/公告（双语）
+ *   PS={pubs_title:"论文", nav_teaching:"教学", pubs_phd_thesis_title:"..."} 栏目名
+ *   sk={"姓名":"主页"}                  合作者
+ *   ik=["关键词"]                       关键词
+ * 这些都是通用变量名（不是站点专属常量），找不到就返回空串，不影响其它站点。
+ */
+
+/** 从 JS 里取形如 `name=`模板文本`` 的变量内容（支持单引号/双引号/反引号包裹） */
+function templateVar(js: string, name: string): string {
+  const bt = "`";
+  const re = new RegExp(
+    `(?:^|[,;{}\\s])${name}\\s*=\\s*(['"\`])([\\s\\S]*?)\\1`
+  );
+  const m = re.exec(js);
+  return m ? m[2] : "";
+}
+
+/** 从 JS 里取形如 `name={...}` / `name=[...]` 的对象/数组字面量源文本 */
+function literalVar(js: string, name: string, open: "{" | "["): string {
+  const close = open === "{" ? "}" : "]";
+  const re = new RegExp(`(?:^|[,;{}\\s])${name}\\s*=\\s*\\${open}`);
+  const m = re.exec(js);
+  if (!m) return "";
+  const start = m.index + m[0].length - 1;
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let i = start; i < js.length; i++) {
+    const ch = js[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) return js.slice(start, i + 1);
+    }
+  }
+  return "";
+}
+
+/** 解析 `key: 英文|中文|URL` 逐行的模板字符串，输出 Markdown 段落 */
+function keyValueTemplateToMarkdown(raw: string): string {
+  if (!raw) return "";
+  const lines = decodeJsLiteral(raw)
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim();
+    if (key === "image") continue;
+    const parts = line
+      .slice(colon + 1)
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!parts.length) continue;
+    const url = parts.find((p) => /^https?:\/\//i.test(p)) || "";
+    const words = parts.filter((p) => !/^https?:\/\//i.test(p));
+    const zh = words.find((p) => /[\u4e00-\u9fa5]/.test(p)) || "";
+    const en = words.find((p) => p !== zh) || "";
+    let value = zh && en && zh !== en ? `${zh}（${en}）` : zh || words.join(" / ");
+    if (url) value += ` [链接](${url})`;
+    const label = key.startsWith("affiliation")
+      ? "单位"
+      : key === "name"
+        ? "姓名"
+        : key === "email"
+          ? "邮箱"
+          : key;
+    out.push(`- ${label}：${value}`);
+  }
+  return out.join("\n");
+}
+
+/** 解析 `en:...`/`zh:...` 双语模板（fk），中文优先 */
+function bilingualTemplateToMarkdown(raw: string): string {
+  if (!raw) return "";
+  const lines = decodeJsLiteral(raw)
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let zh = "";
+  let en = "";
+  for (const line of lines) {
+    const m = /^(en|zh)\s*:\s*([\s\S]+)$/i.exec(line);
+    if (!m) continue;
+    if (m[1].toLowerCase() === "zh") zh = m[2].trim();
+    else en = m[2].trim();
+  }
+  return zh || en;
+}
+
+/** 从对象字面量源文本里取若干字符串字段（如 PS 的栏目标题） */
+function stringFieldsFromLiteral(literal: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!literal) return out;
+  const re = /([A-Za-z_$][\w$]*)\s*:\s*"((?:\\.|[^"\\])*)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(literal))) out[m[1]] = decodeJsLiteral(m[2]);
+  return out;
+}
+
+/** SPA bundle 里的辅助栏目（个人信息/教学/招聘/合作者/关键词 + 中文栏目名） */
+function spaAuxToMarkdown(js: string): string {
+  const ps = stringFieldsFromLiteral(literalVar(js, "PS", "{"));
+  const label = (key: string, fallback: string) => ps[key] || fallback;
+  const out: string[] = [];
+
+  // 个人信息：ck
+  const contact = keyValueTemplateToMarkdown(templateVar(js, "ck"));
+  if (contact) out.push(`## ${label("nav_about", "个人信息")}\n\n${contact}`);
+
+  // 教学：dk（每行取中英文课程名，忽略 code/icon 标记）
+  const coursesRaw = templateVar(js, "dk");
+  if (coursesRaw) {
+    const lines = decodeJsLiteral(coursesRaw)
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const items = lines
+      .map((line) => {
+        const parts = line.split("|").map((s) => s.trim()).filter(Boolean);
+        if (!parts.length) return "";
+        const zh = parts.find((p) => /[\u4e00-\u9fa5]/.test(p)) || "";
+        const en = parts.find((p) => p !== zh) || "";
+        return zh && en && zh !== en ? `${zh}（${en}）` : zh || en;
+      })
+      .filter(Boolean)
+      .map((s) => `- ${s}`);
+    if (items.length) out.push(`## ${label("nav_teaching", "教学")}\n\n${items.join("\n")}`);
+  }
+
+  // 招聘/公告：fk
+  const announcement = bilingualTemplateToMarkdown(templateVar(js, "fk"));
+  if (announcement) {
+    out.push(`## ${label("nav_announcements", "公告")}\n\n${announcement}`);
+  }
+
+  // 博士论文标题（栏目名里的长字段）
+  if (ps.pubs_phd_thesis_title) {
+    const thesisUrl = ps.pubs_phd_thesis_url ? ` [链接](${ps.pubs_phd_thesis_url})` : "";
+    out.push(
+      `## ${label("pubs_phd_thesis", "博士学位论文")}\n\n${ps.pubs_phd_thesis_title}${thesisUrl}`
+    );
+  }
+
+  // 合作者：sk={ "姓名": "主页" }，关键词：ik=[ "..." ]
+  const collaborators = safeParseJson(literalVar(js, "sk", "{"));
+  if (collaborators && typeof collaborators === "object" && !Array.isArray(collaborators)) {
+    const items = Object.entries(collaborators as Record<string, unknown>)
+      .filter(([, v]) => typeof v === "string" && /^https?:\/\//i.test(v))
+      .map(([k, v]) => `- [${k}](${v})`);
+    if (items.length) out.push(`## ${label("nav_coauthors", "合作者")}\n\n${items.join("\n")}`);
+  }
+  const keywords = safeParseJson(literalVar(js, "ik", "["));
+  if (Array.isArray(keywords)) {
+    const words = keywords.filter((w): w is string => typeof w === "string" && !!w.trim());
+    if (words.length) out.push(`## ${label("nav_keywords", "关键词")}\n\n${words.join("、")}`);
+  }
+
+  return out.join("\n\n");
+}
+
 /** 稳定短 ID：同一链接重复剪藏得到同一结果 */
 function stableId(url: string): string {
   let h = 2166136261;
@@ -397,6 +700,10 @@ export async function fetchGenericArticle(input: string): Promise<ParsedArticle>
     markdown = imagesFirst
       ? `${extra}\n\n${markdown}`
       : `${markdown}\n\n${extra}`;
+  }
+  if (!markdown.trim()) {
+    // SPA 空壳页兜底：正文内嵌在打包 JS 的结构化数据里，抓 JS 提取。
+    markdown = await spaBundleToMarkdown(html, url);
   }
   if (!markdown.trim()) {
     throw new Error(

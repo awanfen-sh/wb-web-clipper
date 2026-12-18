@@ -68,4 +68,8 @@ export interface ParsedArticle {
   publishedAt: number;
   sourceUrl: string;
   wordCount: number;
+  /** 自动解析失败兜底：true 表示正文抓取失败，仅保存了分享的原始内容 */
+  parseFailed?: boolean;
+  /** 解析失败原因（写入笔记便于后续统计与改进） */
+  parseError?: string;
 }

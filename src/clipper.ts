@@ -1,6 +1,6 @@
 import { App, Notice, TFile, normalizePath } from "obsidian";
 import { narrowMarkdownByClipboard } from "./clipboard-match";
-import { fetchArticle, formatDateTime } from "./fetcher";
+import { articleFromPlainText, fetchArticle, formatDateTime } from "./fetcher";
 import { buildFilename, uniquePath } from "./filename";
 import { saveImages } from "./images";
 import { resolveSaveFolder } from "./settings";
@@ -52,6 +52,14 @@ export function buildNoteContent(
 
   // 正文前固定留一个空行：与 frontmatter 分隔（官方 Web Clipper 样式）
   if (parts.length > 0 && parts[parts.length - 1] !== "") parts.push("");
+  // 兜底笔记顶部标记：便于用户与开发者识别哪些页面自动解析失败、后续改进。
+  if (article.parseFailed) {
+    parts.push(
+      "> [!warning] 自动解析失败",
+      "> 正文抓取失败，已保存分享的原始文本与链接。请手动核对或补全正文。",
+      ""
+    );
+  }
   parts.push(article.markdown);
 
   return parts.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
@@ -80,6 +88,10 @@ export interface ClipResult {
   file: TFile;
   article: ParsedArticle;
   title: string;
+  /** 本次是否用剪贴板把全文裁剪成了片段（用于完成后消费剪贴板锚点） */
+  narrowed: boolean;
+  /** 正文自动解析失败，仅保存了原始分享内容 */
+  parseFailed: boolean;
 }
 
 /**
@@ -103,12 +115,28 @@ export async function clipToVault(
   downloadImages = false,
   clipboardText = ""
 ): Promise<ClipResult> {
-  let article = await fetchArticle(input, settings.zhihuCookie || "");
+  let article: ParsedArticle;
+  let parseFailed = false;
+  try {
+    article = await fetchArticle(input, settings.zhihuCookie || "");
+  } catch (e) {
+    // 最终兜底：正文抓取失败时不弹错误，改为保存分享的原始文本与链接。
+    // 笔记顶部会写入「自动解析失败」标记，便于统计哪些站点需要改进。
+    const reason = e instanceof Error ? e.message : String(e);
+    article = articleFromPlainText(input);
+    article.parseFailed = true;
+    article.parseError = reason;
+    parseFailed = true;
+  }
   // 用户在网页上复制过正文片段时，只保留网页正文中对应的那一段。
   // 图片随网页 Markdown 一起留下；定位失败（剪贴板无关 / 读不到）时保留全文。
+  let narrowed = false;
   if (clipboardText) {
-    const narrowed = narrowMarkdownByClipboard(article.markdown, clipboardText);
-    if (narrowed.matched) article = { ...article, markdown: narrowed.markdown };
+    const result = narrowMarkdownByClipboard(article.markdown, clipboardText);
+    if (result.matched) {
+      article = { ...article, markdown: result.markdown };
+      narrowed = true;
+    }
   }
   const title = buildFilename(article.title, article.markdown, settings.maxFilenameLength);
   const wantImages = shouldDownloadImages(settings, downloadImages);
@@ -133,7 +161,7 @@ export async function clipToVault(
     if (target !== replaceFile.path) {
       await app.vault.rename(replaceFile, target);
     }
-    return { file: replaceFile, article, title };
+    return { file: replaceFile, article, title, narrowed, parseFailed };
   }
 
   await ensureFolder(app, folder);
@@ -143,15 +171,19 @@ export async function clipToVault(
     title
   );
   const file = await app.vault.create(path, content);
-  return { file, article, title };
+  return { file, article, title, narrowed, parseFailed };
 }
 
 /** 统一通知（便于全局开关） */
 export function notifySuccess(
   settings: ToutiaoClipperSettings,
-  title: string
+  title: string,
+  parseFailed = false
 ): void {
-  if (settings.showNotice) {
-    new Notice(`已剪藏：${title}`);
-  }
+  if (!settings.showNotice) return;
+  new Notice(
+    parseFailed
+      ? `已保存原始内容：${title}（正文自动解析失败，已保留文本与链接）`
+      : `已剪藏：${title}`
+  );
 }
