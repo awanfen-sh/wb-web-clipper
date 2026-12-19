@@ -383,13 +383,21 @@ async function ensureParentFolders(app: App, folder: string): Promise<void> {
  * 下载 Markdown 中的网络图片到本地并替换链接。
  * 单张失败不中断整篇剪藏，保留该张的原外链。
  */
+/** 每张图处理完（成功或失败）后的进度回调；failedNames 为当前累计失败的图片名 */
+export type ImageProgressCallback = (
+  done: number,
+  total: number,
+  failedNames: string[]
+) => void;
+
 export async function saveImages(
   app: App,
   markdown: string,
   noteName: string,
   settings: ToutiaoClipperSettings,
   selectedIndexes?: number[],
-  nameOverrides?: Map<number, string>
+  nameOverrides?: Map<number, string>,
+  onProgress?: ImageProgressCallback
 ): Promise<string> {
   const all = findNoteImages(markdown);
   if (!all.length) return markdown;
@@ -413,7 +421,22 @@ export async function saveImages(
     settings.maxFilenameLength ??
       (settings as unknown as { maxImageNameLength?: unknown }).maxImageNameLength
   );
+  // 进度：每张处理完（成功或失败）都计入 done，并累计失败图片名
+  let doneCount = 0;
+  const failedNames: string[] = [];
+  const tick = (ok: boolean, failLabel: string): void => {
+    doneCount += 1;
+    if (!ok) failedNames.push(failLabel);
+    onProgress?.(doneCount, targets.length, failedNames.slice());
+  };
   for (const img of targets) {
+    // 失败提示用的可读名字：优先用户改的名，其次图片说明，最后是 URL 尾段
+    const failLabel =
+      nameOverrides?.get(all.indexOf(img)) ||
+      img.alt.trim() ||
+      img.url.split("/").pop() ||
+      `第 ${all.indexOf(img) + 1} 张`;
+    let succeeded = false;
     try {
       // 图片下载 URL 候选（v1.0.14）：
       //  - 微信 /640 缩略图归一化到 /0 原图（旧行为）；
@@ -466,9 +489,11 @@ export async function saveImages(
       // 链接引用仍能被 Obsidian 正确解析到完整路径。
       const linkTarget = /\s/.test(path) ? `<${path}>` : path;
       replacements.set(img.index, `![${img.alt}](${linkTarget})`);
+      succeeded = true;
     } catch {
       // 下载失败保留原外链
     }
+    tick(succeeded, failLabel);
   }
   if (!replacements.size) return markdown;
 
@@ -493,7 +518,8 @@ export async function downloadImagesInNote(
   file: TFile,
   settings: ToutiaoClipperSettings,
   selectedIndexes?: number[],
-  nameOverrides?: Map<number, string>
+  nameOverrides?: Map<number, string>,
+  onProgress?: ImageProgressCallback
 ): Promise<number> {
   const content = await app.vault.read(file);
   const all = findNoteImages(content);
@@ -505,7 +531,15 @@ export async function downloadImagesInNote(
   if (!targets.length) return 0;
 
   const noteName = file.basename.replace(/\.md$/i, "");
-  const updated = await saveImages(app, content, noteName, settings, selectedIndexes, nameOverrides);
+  const updated = await saveImages(
+    app,
+    content,
+    noteName,
+    settings,
+    selectedIndexes,
+    nameOverrides,
+    onProgress
+  );
   if (updated !== content) {
     await app.vault.modify(file, updated);
   }

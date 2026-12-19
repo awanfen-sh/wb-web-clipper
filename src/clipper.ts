@@ -42,7 +42,8 @@ export function buildFrontmatter(
 export function buildNoteContent(
   article: ParsedArticle,
   title: string,
-  settings: ToutiaoClipperSettings
+  settings: ToutiaoClipperSettings,
+  narrowed = false
 ): string {
   const parts: string[] = [];
 
@@ -57,6 +58,14 @@ export function buildNoteContent(
     parts.push(
       "> [!warning] 自动解析失败",
       "> 正文抓取失败，已保存分享的原始文本与链接。请手动核对或补全正文。",
+      ""
+    );
+  }
+  // 剪贴板片段裁剪标记：让用户一眼看出正文来自复制的片段，而非整篇网页
+  if (narrowed) {
+    parts.push(
+      "> [!info] 内容来自剪裁",
+      "> 本笔记正文为你在网页上复制的片段（按剪贴板内容从原文截取），并非整篇文章。",
       ""
     );
   }
@@ -143,7 +152,7 @@ export async function clipToVault(
   const markdown = wantImages
     ? await saveImages(app, article.markdown, title, settings)
     : article.markdown;
-  const content = buildNoteContent({ ...article, markdown }, title, settings);
+  const content = buildNoteContent({ ...article, markdown }, title, settings, narrowed);
 
   const folder = resolveSaveFolder(settings);
 
@@ -178,12 +187,16 @@ export async function clipToVault(
 export function notifySuccess(
   settings: ToutiaoClipperSettings,
   title: string,
-  parseFailed = false
+  parseFailed = false,
+  narrowed = false
 ): void {
   if (!settings.showNotice) return;
+  const suffix = parseFailed
+    ? "（正文自动解析失败，已保留文本与链接）"
+    : narrowed
+      ? "（剪裁片段）"
+      : "";
   new Notice(
-    parseFailed
-      ? `已保存原始内容：${title}（正文自动解析失败，已保留文本与链接）`
-      : `已剪藏：${title}`
+    `${parseFailed ? "已保存原始内容" : "已剪藏"}：${title}${suffix}`
   );
 }

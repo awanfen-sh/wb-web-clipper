@@ -2,7 +2,7 @@
 
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.16**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
+版本：**v1.0.17**（本文为历史记录，当前版本以 [README.md](README.md) 为准）
 
 一个把网页文章剪藏为 Markdown 笔记的 Obsidian 插件。分享入口接受**任意 http(s) 网址或长段正文文字**：头条走移动端接口，知乎走页面 SSR，其余站点走通用正文提取（含微信公众号）。输出格式对齐 Obsidian 官方 [Web Clipper](https://obsidian.md/clipper) 的 Article 模板：属性 + 干净正文 + 图片，离线可读、可编辑、可双链。
 
@@ -365,6 +365,18 @@ wb-web-clipper/
 ## 九、版本与增量变更记录
 
 按时间倒序记录，最新在最上方；历史条目保留，不覆盖、不删改。
+
+- **v1.0.17**（2026-12-19）：**剪贴板锚点门槛 + 文件名规则 + 图片弹窗体验**。
+  - 改动文件：`src/clipboard-match.ts`、`src/clipper.ts`、`main.ts`、`src/filename.ts`、`src/images.ts`、`styles.css`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`。
+  - 剪贴板锚点（`src/clipboard-match.ts`）：最小长度从 4 字改为「≥5 个中文字或 ≥5 个英文单词」，低于则不裁剪、保留全文，避免只复制一两个词把整篇裁成几个字。`narrowMarkdownByClipboard` 前置 `isAnchorLongEnough()` 判定。
+  - 剪裁来源提示（`src/clipper.ts`、`main.ts`）：`buildNoteContent` 新增 `narrowed` 参数，裁剪笔记顶部写 `> [!info] 内容来自剪裁` callout；`notifySuccess` 新增 `narrowed` 参数，通知加「（剪裁片段）」。
+  - 文件名首尾符号（`src/filename.ts`）：`trimUnpairedEdges()` 循环剔除首尾非成对符号（。！？，、；：…—～等、空白、ASCII 标点），成对符号（（）《》「」『』【】［］＜＞＂＇）按类型保留、不校验实际配对。
+  - 短文件名补句（`src/filename.ts`）：`leadingSentences()` 取正文前若干句；清洗后的文件名 <5 码点时用正文句子补全（core ≥5 字、跳过与当前名重复的句子）。
+  - 弹窗布局（`styles.css`）：`.wbwc-image-row` 改为 `align-items:center; flex-wrap:nowrap; gap:8px`，文件名输入框从占满整行改为紧贴缩略图右侧（`flex:1 1 auto`），复选框垂直居中。
+  - 下载提示（`src/images.ts`、`main.ts`）：`saveImages`/`downloadImagesInNote` 新增可选 `onProgress(done,total,failedNames)`，每张图处理完（成功或失败都计入 done）回调；`performImageDownload` 逐张更新进度通知，结束后 hide 常驻进度条并另弹结果通知（带默认超时自动消失），失败时列出失败图片名并说明原外链保留。
+  - 文档：README / 使用手册 / history 版本头与 zip 名同步 v1.0.17。
+  - 验证：`npm run build` 通过（含 tsc）；`npm test` **301 项全通过**（原 292 + 新增 9 项：锚点门槛、剪裁来源、首尾符号、短名补句、进度回调、失败汇总等）。
+  - 约定：本版按用户确认的方案实施；提交与发布须等用户实测后另行明确指令。
 
 - **v1.0.16**（2026-12-18）：**社区审核 Error 清零 + 小视频文案兜底 + 输入框背景可辨识**。
   - 改动文件：`main.ts`、`src/zhihu.ts`、`src/fetcher.ts`、`styles.css`、`tests/run.mjs`、`README.md`、`使用手册.md`、`history.md`（本文）、`manifest.json`、`package.json`、`package-lock.json`、`versions.json`。

@@ -423,36 +423,48 @@ export default class ToutiaoClipperPlugin extends Plugin {
     indexes: number[],
     names?: Map<number, string>
   ): Promise<void> {
-    // 图多、尺寸大时下载会持续较久：先给一条「进行中」提示，结束后原地更新，
-    // 避免用户以为卡死（同一条通知，不刷屏）。
-    const progress = new Notice(`正在下载 ${indexes.length} 张图片，请稍候…`, 0);
+    // 图多、尺寸大时下载会持续较久：常驻一条进度通知，每下载完一张原地更新，
+    // 避免用户以为卡死（同一条通知，不刷屏）；结束后 hide 常驻通知，另弹一条
+    // 带默认超时的结果通知，既能看到汇总又会自动消失。
+    const total = indexes.length;
+    const progress = new Notice(`正在下载 ${total} 张图片，请稍候…`, 0);
+    const setProgress = (text: string) => {
+      if (typeof progress.setMessage === "function") progress.setMessage(text);
+    };
+    // 完成后关闭常驻进度条（桩无 hide 时静默跳过），结果用普通 Notice 自动消失
+    const finishNotice = (text: string) => {
+      const p = progress as Notice & { hide?: () => void };
+      if (typeof p.hide === "function") p.hide();
+      new Notice(text);
+    };
+    let failedNames: string[] = [];
     try {
       const count = await downloadImagesInNote(
         this.app,
         file,
         this.settings,
         indexes,
-        names
+        names,
+        (done, all, failed) => {
+          failedNames = failed;
+          setProgress(`正在下载 ${done}/${all} 张图片…`);
+        }
       );
       const failed = indexes.length - count;
-      const text =
+      let text =
         count > 0
-          ? `已下载 ${count} 张图片到 Obsidian 附件目录` +
-            (failed > 0 ? `，${failed} 张失败（原外链已保留）` : "")
+          ? `已下载 ${count} 张图片到 Obsidian 附件目录`
           : "选中的图片下载失败，原外链已保留";
-      if (typeof progress.setMessage === "function") {
-        progress.setMessage(text);
-      } else {
-        new Notice(text);
+      if (failed > 0) {
+        const list = failedNames.length
+          ? `：${failedNames.join("、")}`
+          : "";
+        text += `，${failed} 张失败${list}（原外链已保留）`;
       }
+      finishNotice(text);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      const text = `下载图片失败：${msg}`;
-      if (typeof progress.setMessage === "function") {
-        progress.setMessage(text);
-      } else {
-        new Notice(text);
-      }
+      finishNotice(`下载图片失败：${msg}`);
     }
   }
 
@@ -486,7 +498,7 @@ export default class ToutiaoClipperPlugin extends Plugin {
         // 打开失败不影响通知与已写入的笔记
       }
     }
-    notifySuccess(this.settings, result.title, result.parseFailed);
+    notifySuccess(this.settings, result.title, result.parseFailed, result.narrowed);
   }
 
   /**

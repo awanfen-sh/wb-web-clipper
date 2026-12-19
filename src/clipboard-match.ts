@@ -18,6 +18,19 @@ export interface NarrowResult {
   matched: boolean;
 }
 
+/**
+ * 剪贴板锚点的最小长度门槛：中文 ≥ 5 个字符，或英文 ≥ 5 个单词。
+ * 只复制一两个词时到处都能匹配，会把整篇裁成几个字，看起来像「没保存成功」；
+ * 低于门槛一律不裁剪、保留全文（安全降级）。
+ * 纯数字/标点/其它语言不满足任一条件，同样不参与裁剪。
+ */
+function isAnchorLongEnough(clip: string): boolean {
+  const hanCount = (clip.match(/[\u3400-\u9fff]/g) || []).length;
+  if (hanCount >= 5) return true;
+  const wordCount = (clip.match(/[a-zA-Z]+(?:['’-][a-zA-Z]+)*/g) || []).length;
+  return wordCount >= 5;
+}
+
 interface Normalized {
   /** 去掉 Markdown 标记与全部空白后的文本 */
   text: string;
@@ -132,9 +145,10 @@ export function narrowMarkdownByClipboard(
   clipboardText: string
 ): NarrowResult {
   const clip = (clipboardText || "").trim();
+  // 最小长度：5 个中文字或 5 个英文单词，低于则不裁剪、保留全文
+  if (!isAnchorLongEnough(clip)) return { markdown, matched: false };
   const normClip = normalizeWithMap(clip).text;
-  // 4 字以下到处都能匹配，误判风险高；一句话通常 5 字以上，足够定位
-  if (normClip.length < 4) return { markdown, matched: false };
+  if (!normClip) return { markdown, matched: false };
 
   const { text: norm, map, starts, ends } = normalizeWithMap(markdown);
   if (!norm || norm.length < normClip.length) {

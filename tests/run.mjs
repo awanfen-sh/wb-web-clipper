@@ -35,7 +35,7 @@ async function loadTsWithObsidianStub(name, opts = {}) {
   const stub = path.join(buildDir, stubName);
   fs.writeFileSync(
     stub,
-    "export class Notice { constructor(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } setMessage(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } }\n" +
+    "export class Notice { constructor(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } setMessage(m){ this.message=m; (globalThis.__stubNotices ||= []).push(m); } hide(){} }\n" +
       "export const normalizePath = p => p;\n" +
       "export class TFile {}\n" +
       "export class App {}\n" +
@@ -249,11 +249,11 @@ check("converter 正文 img 用 /640 时提取为 /0 原图", () => {
 
 console.log("\n[3] 文件名规则");
 check("标题优先", () => assert.equal(buildFilename("如何剪藏文章", "正文第一句。"), "如何剪藏文章"));
-check("无标题用首句（末尾句号保留）", () => assert.equal(buildFilename("", "今天天气不错，适合出门。后文"), "今天天气不错，适合出门。"));
-check("标点全角替换保住原文样子，首尾只删 ASCII 标点", () => {
-  assert.equal(buildFilename("如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，", "正文"), "如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，");
-  assert.equal(buildFilename("标题。！？", "正文"), "标题。！？");
-  assert.equal(buildFilename("Hello, world!", "正文"), "Hello, world！", "半角叹号改全角");
+check("无标题用首句（末尾句号作为非成对符号剔除）", () => assert.equal(buildFilename("", "今天天气不错，适合出门。后文"), "今天天气不错，适合出门"));
+check("标点全角替换保住原文样子，末尾非成对符号剔除", () => {
+  assert.equal(buildFilename("如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透，", "正文"), "如何正确炸好一盘花生米：原理、实操、火候、细节，一篇讲透");
+  assert.equal(buildFilename("标题。！？", "正文"), "标题", "末尾连续标点剔除");
+  assert.equal(buildFilename("Hello, world!", "正文"), "Hello, world", "半角叹号改全角后作为非成对符号剔除");
   assert.equal(buildFilename("-标题-.", "正文"), "标题", "首尾 ASCII 标点删掉");
   assert.equal(buildFilename("《标题》", "正文"), "《标题》", "首尾全角书名号保留");
 });
@@ -264,6 +264,33 @@ check("禁用半角标点→全角（Windows/Obsidian 安全），成对符号�
   assert.equal(buildFilename("「书名号」和『双』", "正文"), "「书名号」和『双』", "直角引号保留");
   assert.equal(buildFilename("[方括号]与#标签", "正文"), "［方括号］与＃标签", "方括号/# 改全角，避免 Obsidian 链接语法");
   assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据＇报道＇，＜事件＞（详情）", "单引号/尖括号改全角，中文逗号保留");
+});
+check("短文件名（<5 码点）用正文句子补全，不重复首句", () => {
+  const md = "今天天气不错，适合出门散步。后文还有很多内容值得读。";
+  const name = buildFilename("短", md);
+  assert.ok(Array.from(name).length >= 5, `补全后应≥5字符：${name}`);
+  assert.ok(name.includes("今天天气不错"), `应含正文句子：${name}`);
+  // 标题本身就是第一句（且<5字）时，跳过首句只补第二句，不重复
+  const md2 = "你好世界。后文还有很多内容值得读下去。";
+  const name2 = buildFilename("你好世界", md2);
+  assert.ok(name2.includes("后文还有很多内容"), `应补第二句：${name2}`);
+  assert.equal((name2.match(/你好世界/g) || []).length, 1, "首句不应重复");
+  // 正文句子太短（占位文字）时不补
+  assert.equal(buildFilename("短", "正文"), "短", "无有效句子时保留原标题");
+});
+check("首尾非成对符号循环剔除，成对符号按类型保留", () => {
+  // 末尾多个非成对符号应连续剔除
+  assert.equal(buildFilename("标题！！！？", "正文"), "标题", "末尾连续非成对符号全删");
+  assert.equal(buildFilename("……标题——", "正文"), "标题", "首尾非成对符号都删");
+  assert.equal(buildFilename("，、；：标题。！", "正文"), "标题", "中文标点非成对，首尾都删");
+  // 成对符号按类型保留（即使实际未配对，也不逐字符核对）
+  assert.equal(buildFilename("《标题》", "正文"), "《标题》", "书名号保留");
+  assert.equal(buildFilename("（标题）", "正文"), "（标题）", "圆括号保留");
+  assert.equal(buildFilename("「标题」", "正文"), "「标题」", "直角引号保留");
+  assert.equal(buildFilename("【标题】", "正文"), "【标题】", "方括号保留");
+  assert.equal(buildFilename("＞标题＜", "正文"), "＞标题＜", "成对尖括号按类型保留，不校验配对");
+  // 中间的成对/非成对符号都不动
+  assert.equal(buildFilename("如何？评价《这本书》", "正文"), "如何？评价《这本书》", "句中符号保留");
 });
 check("emoji 与装饰符号删除，不留占位", () => {
   assert.equal(buildFilename("重要★更新→✅", "正文"), "重要更新", "★/→/✅ 删除");
@@ -334,6 +361,16 @@ const baseSettings = {
   addFrontmatter: true,
   showNotice: true,
 };
+check("剪贴板裁剪的笔记顶部标注来源，通知也带剪裁标记", () => {
+  const note = buildNoteContent(testArticle, "测试文章", baseSettings, true);
+  assert.ok(note.includes("[!info] 内容来自剪裁"), "笔记应标注来自剪裁");
+  assert.ok(note.includes("并非整篇文章"));
+  const plain = buildNoteContent(testArticle, "测试文章", baseSettings, false);
+  assert.ok(!plain.includes("[!info] 内容来自剪裁"), "非裁剪不标注");
+  globalThis.__stubNotices = [];
+  notifySuccess({ ...baseSettings, showNotice: true }, "测试文章", false, true);
+  assert.ok(globalThis.__stubNotices.some((n) => /剪裁片段/.test(n)), "通知标注剪裁片段");
+});
 check("frontmatter 不再输出 category/tags 属性", () => {
   const note = buildNoteContent(testArticle, "测试文章", {
     ...baseSettings,
@@ -1019,7 +1056,8 @@ check("图片名复用笔记名规则：删网址邮箱、非合法字符删除�
   assert.ok(!name.includes("@"), "图片名不应含邮箱");
   assert.ok(name.includes("实操") && name.includes("细节"), "中文正文应保留");
   assert.ok(name.includes("实操、细节"), "顿号属合法字符，图片名同样保留");
-  assert.ok(name.includes("：") && name.includes("！"), "全角标点在图片名中同样保留");
+  assert.ok(name.includes("："), "中间的全角冒号保留");
+  assert.ok(!name.endsWith("！-1.jpg"), "末尾非成对符号 ！ 应剔除");
   assert.match(name, /-1\.jpg$/, "数字序号后缀");
   // 数字与空格保留
   const name2 = buildImageFilename(url, "WorkBuddy 必装12个技能", "jpg", "${notename}-${unique}", 80);
@@ -1152,6 +1190,23 @@ const fakeApp = {
     createBinary: async (p, b) => createdEntries.push(["file", p, b.byteLength]),
   },
 };
+await checkAsync("saveImages 进度回调：每张都触发、done 递增、失败名为空", async () => {
+  createdEntries.length = 0;
+  const events = [];
+  await saveImagesWithStub(
+    fakeApp,
+    "![图1](https://x.com/a.jpeg)\n\n![图2](https://x.com/b.jpeg)",
+    "我的笔记",
+    { ...baseSettings, saveFolder: "剪藏", saveImages: true },
+    undefined,
+    undefined,
+    (done, total, failed) => events.push([done, total, failed.slice()])
+  );
+  assert.equal(events.length, 2, "每张图各回调一次");
+  assert.deepEqual(events.map((e) => e[0]), [1, 2], "done 从 1 递增到 2");
+  assert.ok(events.every((e) => e[1] === 2), "total 恒为 2");
+  assert.ok(events.every((e) => e[2].length === 0), "全部成功时失败名为空");
+});
 await checkAsync("多图：建笔记名同名子目录、替换链接、字节不压缩", async () => {
   createdEntries.length = 0;
   const md = await saveImagesWithStub(
@@ -2783,7 +2838,7 @@ globalThis.__makeContentEl = () => {
 };
 const mainObsStub = path.join(buildDir, "obsidian_stub_main.mjs");
 fs.writeFileSync(mainObsStub,
-  "export class Notice { constructor(m,t){ this.message=m; globalThis.__notices.push(m); } setMessage(m){ this.message=m; globalThis.__notices.push(m); } }\n" +
+  "export class Notice { constructor(m,t){ this.message=m; globalThis.__notices.push(m); } setMessage(m){ this.message=m; globalThis.__notices.push(m); } hide(){ globalThis.__noticeHidden=(globalThis.__noticeHidden||0)+1; } }\n" +
   "export const normalizePath = p => p;\n" +
   "export class TFile {}\nexport class App {}\n" +
   "export class Platform { static isMobile = true; }\n" +
@@ -2811,7 +2866,7 @@ const imagesStub = path.join(buildDir, "images_stub_main.mjs");
 fs.writeFileSync(imagesStub,
   "export const findNoteImages = (content) => { globalThis.__findImagesContent = content; return globalThis.__findImagesResult || []; };\n" +
   "export const defaultImageStem = (url,noteName,maxLen,index=1) => index > 0 ? noteName + '-' + index : noteName;\n" +
-  "export const downloadImagesInNote = async (app,file,settings,selected,names) => { globalThis.__imageDownloadFile=file; globalThis.__imageSelected=selected; globalThis.__imageNames=names; return selected ? selected.length : 2; };\n" +
+  "export const downloadImagesInNote = async (app,file,settings,selected,names,onProgress) => { globalThis.__imageDownloadFile=file; globalThis.__imageSelected=selected; globalThis.__imageNames=names; const total=selected ? selected.length : 2; if(onProgress){ onProgress(1,total,[]); if(globalThis.__imageFailName) onProgress(2,total,[globalThis.__imageFailName]); } return globalThis.__imageFailName ? total-1 : total; };\n" +
   "export const downloadImageByUrl = async (app,file,url,settings) => { globalThis.__tappedImageUrl=url; globalThis.__tappedImageFile=file; return true; };\n"
 );
 const settingsStub = path.join(buildDir, "settings_stub_main.mjs");
@@ -3000,6 +3055,24 @@ await checkAsync("确认下载 → 只把勾选的图片索引交给下载逻辑
   assert.deepEqual(globalThis.__imageSelected, [0, 2], "应只下载第 1、3 张");
   assert.equal(globalThis.__imageDownloadFile.basename, "当前笔记");
   assert.ok(globalThis.__notices.some((n) => /已下载 2 张图片/.test(n)), "结束后应更新为下载结果");
+  // 每张下载完都更新进度（done/total），且完成后 hide 常驻进度条
+  assert.ok(globalThis.__notices.some((n) => /正在下载 \d+\/2 张图片/.test(n)), "应逐张更新进度");
+  assert.ok((globalThis.__noticeHidden || 0) >= 1, "完成后应关闭常驻进度通知");
+});
+await checkAsync("下载有失败 → 结果通知列出失败图片名", async () => {
+  globalThis.__ribbon.cb();
+  await new Promise((r) => setImmediate(r));
+  const modal = globalThis.__lastModal;
+  globalThis.__imageFailName = "坏图 A";
+  globalThis.__notices.length = 0;
+  const confirmBtn = findModalEl(modal.contentEl, (e) => e.tag === "button" && e.opts?.text === "下载");
+  confirmBtn.handlers.click();
+  await new Promise((r) => setImmediate(r));
+  const result = globalThis.__notices.find((n) => /张失败/.test(n)) || "";
+  assert.ok(/1 张失败/.test(result), `结果应提示失败张数：${result}`);
+  assert.ok(result.includes("坏图 A"), `结果应列出失败图片名：${result}`);
+  assert.ok(result.includes("原外链已保留"), `失败应说明外链保留：${result}`);
+  globalThis.__imageFailName = "";
 });
 await checkAsync("点击「取消」→ 关闭弹窗且不下载", async () => {
   globalThis.__imageDownloadFile = null;
@@ -3240,6 +3313,26 @@ check("剪贴板文本过短(≤3字) → 不裁剪，避免误判", () => {
   assert.equal(r.matched, false);
   assert.equal(r.markdown, md);
 });
+check("锚点最小长度：4 中文字/4 英文词不裁剪，5 中文字/5 英文词可裁剪", () => {
+  const md = [
+    "开头段落这里是不需要保留的文字内容。",
+    "",
+    "选中段落这里有五个以上的中文字符内容。",
+    "",
+    "This paragraph has more than five english words here.",
+  ].join("\n");
+  // 4 个中文字 → 不裁剪
+  assert.equal(narrowMarkdownByClipboard(md, "丁戊己庚").matched, false, "4 中文字不裁剪");
+  // 4 个英文词 → 不裁剪
+  assert.equal(narrowMarkdownByClipboard(md, "one two three four").matched, false, "4 英文词不裁剪");
+  // 5 个中文字 → 可裁剪
+  const cn = narrowMarkdownByClipboard(md, "五个以上的中文字符");
+  assert.equal(cn.matched, true, "5 中文字可裁剪");
+  assert.ok(cn.markdown.includes("中文字符"));
+  // 5 个英文词 → 可裁剪
+  const en = narrowMarkdownByClipboard(md, "This paragraph has more than five");
+  assert.equal(en.matched, true, "5 英文词可裁剪");
+});
 check("只复制一句话(4~15字)：开头/中间/结尾都能裁剪，不再保存整篇", () => {
   const md = [
     "开头段落：家常调料的作用对照表介绍，这里有很多内容。",
@@ -3275,7 +3368,7 @@ check("同一行多句：只保留命中的句子，不保留同行其它句子"
 });
 check("段落中间的非句首非句尾片段 → 只留被复制文字，不扩成整段（v0.0.30）", () => {
   const md = "开头文字甲乙丙丁戊己庚辛壬癸结尾文字，这是同一段里的内容。";
-  const clip = "丁戊己庚";
+  const clip = "丁戊己庚辛";
   const r = narrowMarkdownByClipboard(md, clip);
   assert.equal(r.matched, true);
   assert.equal(r.markdown, clip, "应精确到字符，不多留同段前后文字");
@@ -3301,10 +3394,10 @@ check("段落中间片段跨链接与图片 → 标记完整、前后同段文�
   assert.ok(!r.markdown.includes("前面的同段"));
 });
 check("只取加粗文字内部片段 → 不产生残缺的 Markdown 标记（v0.0.30）", () => {
-  const md = "前文说明。**加粗文字**后面说明。";
-  const r = narrowMarkdownByClipboard(md, "加粗文字");
+  const md = "前文说明。**加粗文字内容**后面说明。";
+  const r = narrowMarkdownByClipboard(md, "加粗文字内容");
   assert.equal(r.matched, true);
-  assert.equal(r.markdown, "加粗文字");
+  assert.equal(r.markdown, "加粗文字内容");
   assert.ok(!r.markdown.includes("*"), "不应留下半个 ** 标记");
 });
 check("短句跨图片块 → 图片完整保留", () => {
