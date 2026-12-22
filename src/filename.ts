@@ -2,17 +2,22 @@
  * 文件名生成规则（笔记名与图片名共用同一套清洗逻辑）：
  *  - 优先用文章标题；无标题则用正文第一句话
  *  - 删除网址 / 邮箱整段（不留占位）
- *  - 半角禁用标点 → 全角等价字符（Windows / Obsidian / WebDAV / ZIP 全平台安全）
- *  - 合法字符集：中文 / 英文 / 数字 / 空格 / 安全标点（含全角标点）；
+ *  - 半角禁用标点（坚果云/NTFS 禁止的 \ / : * ? " < > | 等）直接删除，
+ *    不留占位、不转全角（全角也曾导致部分同步工具异常）
+ *  - 合法字符集：中文 / 英文 / 数字 / 空格 / 安全标点（含全角标点与中文弯引号）；
  *    emoji、装饰符号等不在白名单内的字符直接删除
  *  - 空白折叠为单个空格
- *  - 字符数截断（设置项 maxFilenameLength，默认 50）+ UTF-8 字节硬上限（笔记名 180）
- *  - 首尾只删除空白与 ASCII 标点 `.` `-` `_` `,`，保留全角标点与中英文数字
+ *  - 首尾删除空白与非成对符号（叹号等非成对标点首尾删、中间留）；
+ *    成对符号（书名号 / 括号 / 引号等）与中英文数字首尾都保留
+ *  - 超长截断：字符数上限（设置项 maxFilenameLength，默认 60）+ UTF-8 字节硬上限（笔记名 180），
+ *    先到者生效；截断时以半角 `...` 收尾，并把截断处未闭合的成对符号补全，
+ *    最终长度（含 `...` 与补全符号）仍不超过两项上限
+ *  - 原文未截断时，单边成对符号保持原样，不主动补齐
  *  - Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）加 `_` 前缀
  */
 
 /** 默认文件名最大长度（按 Unicode 码点，仅约束笔记名；图片名另受 OS 字节上限约束） */
-export const DEFAULT_FILENAME_LENGTH = 50;
+export const DEFAULT_FILENAME_LENGTH = 60;
 /** 笔记名 UTF-8 字节硬上限：给 Windows 260 字符全路径、深层 vault 留余量 */
 const NOTE_NAME_MAX_BYTES = 180;
 /** 长度合法范围 */
@@ -20,52 +25,49 @@ const MIN_LENGTH = 10;
 const MAX_LENGTH = 120;
 
 /**
- * 半角禁用标点 → 全角等价字符。
- * 全角形式在 Windows/SMB、iOS/Android/鸿蒙/Linux、FTP/WebDAV/SFTP、ZIP 中均合法，
- * 且不会被 Obsidian 的 `[[...]]` / `#` / `^` 链接语法误解析。
+ * 半角禁用标点：直接删除，不留占位。
+ * 坚果云明确禁止文件名包含 \ / : * ? " < > |，且不能以空格/点结尾；
+ * 其余半角装饰符号（# ^ [ ] % & + = ' ! ~ ; $ ` 等）一并删除，避免 Obsidian
+ * 的 [[...]] / # / ^ 链接语法误解析，也避免不同同步工具的兼容差异。
+ * v1.0.18 起不再转全角（全角斜杠等也曾导致同步工具异常）。
  */
-const FULLWIDTH_REPLACEMENTS: Record<string, string> = {
-  "/": "／",
-  "\\": "＼",
-  ":": "：",
-  "*": "＊",
-  "?": "？",
-  '"': "＂",
-  "<": "＜",
-  ">": "＞",
-  "|": "｜",
-  "#": "＃",
-  "^": "＾",
-  "[": "［",
-  "]": "］",
-  "%": "％",
-  "&": "＆",
-  "+": "＋",
-  "=": "＝",
-  "(": "（",
-  ")": "）",
-  "'": "＇",
-  "!": "！",
-  "~": "～",
-  ";": "；",
-  "$": "＄",
-  "`": "｀",
-};
-/** 需要替换成全角的半角标点（先于白名单过滤执行）；保住原文标题里的常见符号 */
 const FORBIDDEN_HALFWIDTH = /[\\/:*?"<>|#^\[\]%&=+()'!~;$`]/g;
 
 /** 白名单之外的字符（emoji、★、→ 等）直接删除，不留占位 */
 const DISALLOWED_CHARS =
-  /[^\p{Script=Han}a-zA-Z0-9\s\-_.,@，、。；：？！（）《》＜＞／＼｜＊＃＾［］％＆＋＝＂＇＄｀·—…「」『』【】～]+/gu;
+  /[^\p{Script=Han}a-zA-Z0-9\s\-_.,@，、。；：？！（）《》〈〉＜＞／＼｜＊＃＾［］％＆＋＝＂＇＄｀·—…「」『』【】～“”‘’]+/gu;
 /**
- * 成对符号（按类型判断保留，不校验首尾是否真的配对）：
- * 圆括号 / 书名号 / 直角引号 / 方括号 / 尖括号 / 引号。
- * 首尾遇到这些符号时停止剔除，其余符号（。！？，、；：…—～＃＊＋＝％＆ 等）
- * 以及空白、ASCII 标点一律视为「非成对符号」剔除。
+ * 成对符号（按类型判断保留，不要求实际配对）：圆括号 / 书名号 / 直角引号 /
+ * 方括号 / 尖括号 / 引号（全角＂＇与中文弯引号“”‘’）。
+ * 首尾遇到这些符号时停止剔除，因此单边符号也原样保留（原文怎么写就怎么留）；
+ * 只有截断新产生的单边符号才由 closingSuffixFor 补齐。
+ * 其余符号（。！？，、；：…—～＃＊＋＝％＆ 等）以及空白一律视为「非成对符号」
+ * 剔除——坚果云禁止文件名以空格结尾。
  */
 const PAIRED_SYMBOLS = new Set(
-  Array.from("（）《》「」『』【】［］＜＞＂＇")
+  Array.from("（）《》〈〉「」『』【】［］＜＞＂＇“”‘’")
 );
+/** 成对符号的开→闭映射；全角直引号 ＂／＇ 开闭同形，映射为自身 */
+const PAIR_OPEN_TO_CLOSE: Record<string, string> = {
+  "（": "）", "《": "》", "〈": "〉", "「": "」", "『": "』", "【": "】",
+  "［": "］", "＜": "＞", "＂": "＂", "“": "”", "‘": "’", "＇": "＇",
+};
+/**
+ * 扫描字符串，返回截断处尚未闭合的成对符号所对应的闭合符（按嵌套逆序）。
+ * 例：「《（标题」→ "）》"；已配对或原文的 Single 单边符号不在此处理
+ * （原文单边保留，只有截断路径会调用本函数）。
+ */
+function closingSuffixFor(value: string): string {
+  const stack: string[] = [];
+  for (const ch of value) {
+    if (PAIR_OPEN_TO_CLOSE[ch]) {
+      stack.push(PAIR_OPEN_TO_CLOSE[ch]);
+    } else if (stack.length && stack[stack.length - 1] === ch) {
+      stack.pop();
+    }
+  }
+  return stack.reverse().join("");
+}
 /** Windows 保留设备名（大小写不敏感，含 COM1-9 / LPT1-9） */
 const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 
@@ -91,6 +93,60 @@ function truncateUtf8Bytes(value: string, maxBytes: number): string {
   return out.join("");
 }
 
+/** 整串的 UTF-8 字节数 */
+function utf8ByteSize(value: string): number {
+  let bytes = 0;
+  for (const ch of value) bytes += utf8ByteLength(ch);
+  return bytes;
+}
+
+/**
+ * 超长截断：以半角 `...` 收尾，并把截断处未闭合的成对符号补全。
+ * 两轮上限（字符数 / UTF-8 字节）都按「主体 + ... + 闭合符」的总量计算，
+ * 保证最终结果不越过任何一条上限；闭合符数量变化通过迭代收敛。
+ */
+const ELLIPSIS = "...";
+function truncateWithEllipsis(
+  value: string,
+  charLimit: number,
+  byteLimit: number
+): string {
+  let body = value;
+  const charCap = charLimit === Number.MAX_SAFE_INTEGER ? Infinity : charLimit;
+  const byteCap = byteLimit === Number.MAX_SAFE_INTEGER ? Infinity : byteLimit;
+  const ellipsisBytes = 3;
+
+  for (let round = 0; round < 8; round += 1) {
+    const closers = closingSuffixFor(body);
+    const closerChars = Array.from(closers).length;
+    const closerBytes = utf8ByteSize(closers);
+    // 字符上限：为 ... 与闭合符留出空间
+    if (Array.from(body).length + ELLIPSIS.length + closerChars > charCap) {
+      const budget = Math.max(0, charCap - ELLIPSIS.length - closerChars);
+      body = Array.from(body).slice(0, budget).join("");
+    }
+    // 字节上限：同样留出空间
+    if (utf8ByteSize(body) + ellipsisBytes + closerBytes > byteCap) {
+      const budget = Math.max(0, byteCap - ellipsisBytes - closerBytes);
+      body = truncateUtf8Bytes(body, budget);
+    }
+    // 截断点可能落在符号/空格上，清理主体首尾（成对符号保留，... 由本函数拼接不受影响）
+    body = trimUnpairedEdges(body);
+    const finalClosers = closingSuffixFor(body);
+    const totalChars = Array.from(body).length + ELLIPSIS.length + Array.from(finalClosers).length;
+    const totalBytes = utf8ByteSize(body) + ellipsisBytes + utf8ByteSize(finalClosers);
+    if (totalChars <= charCap && totalBytes <= byteCap) {
+      return body + ELLIPSIS + finalClosers;
+    }
+  }
+  // 极端兜底（如上限极小且闭合符很多）：按字节硬截，仍以 ... 收尾
+  const closers = closingSuffixFor(body);
+  return (
+    truncateUtf8Bytes(body, Math.max(0, byteCap - ellipsisBytes - utf8ByteSize(closers))) +
+    ELLIPSIS + closers
+  );
+}
+
 /**
  * 循环剔除首尾的「非成对符号」：遇到成对符号或中英文数字即停止。
  * 按码点处理，成对符号只按类型判断、不要求实际配对。
@@ -98,9 +154,10 @@ function truncateUtf8Bytes(value: string, maxBytes: number): string {
 function trimUnpairedEdges(value: string): string {
   const chars = Array.from(value);
   const isPaired = (ch: string) => PAIRED_SYMBOLS.has(ch);
-  // 中英文数字、空格、成对符号都算「保留」；其它一律视为符号剔除
+  // 中英文数字、成对符号算「保留」；空白与其它符号一律剔除
+  // （坚果云禁止文件名以空格/英文句点结尾，首尾空白必须去掉）
   const isKeep = (ch: string) =>
-    /[\p{Script=Han}a-zA-Z0-9\s]/u.test(ch) || isPaired(ch);
+    /[\p{Script=Han}a-zA-Z0-9]/u.test(ch) || isPaired(ch);
   let start = 0;
   let end = chars.length;
   while (start < end && !isKeep(chars[start])) start += 1;
@@ -109,7 +166,7 @@ function trimUnpairedEdges(value: string): string {
 }
 
 /**
- * 把最大长度收敛到合法范围；非法值回退到默认 50。
+ * 把最大长度收敛到合法范围；非法值回退到默认 60。
  * `Number.MAX_SAFE_INTEGER` 表示不截断（图片名主体交给 OS 字节上限处理）。
  */
 export function clampFilenameLength(value: unknown): number {
@@ -123,11 +180,12 @@ export function clampFilenameLength(value: unknown): number {
 /**
  * 统一文件名清洗（笔记名 / 图片名共用）：
  * 1. 网址（http(s)/www）与邮箱整段删除，不留占位
- * 2. 半角禁用标点替换为全角等价字符（保住原文标题的样子）
+ * 2. 半角禁用标点（坚果云/NTFS 禁止的符号）直接删除
  * 3. 白名单之外的字符（emoji / 装饰符号）直接删除
  * 4. 空白折叠为单个空格
- * 5. 字符数截断（maxLength）+ UTF-8 字节截断（byteLimit）
- * 6. 首尾清理（保留全角标点）、Windows 保留名加前缀
+ * 5. 超长截断（maxLength 字符 / byteLimit 字节先到者）：以半角 `...` 收尾，
+ *    未闭合的成对符号补全；未超长则只清理首尾（成对符号保留，含引号）
+ * 6. Windows 保留名加前缀
  *
  * maxLength / byteLimit 传 Number.MAX_SAFE_INTEGER 表示不截断，
  * 由调用方自行处理截断（如图片名要保留序号后缀并受 235 字节约束）。
@@ -143,24 +201,24 @@ export function sanitizeName(
     .replace(/\bwww\.[\w.-]+/gi, "")
     // 邮箱整段删除
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "")
-    // 半角禁用标点 → 全角（必须在白名单过滤之前）
-    .replace(FORBIDDEN_HALFWIDTH, (ch) => FULLWIDTH_REPLACEMENTS[ch] ?? "")
+    // 半角禁用标点直接删除（坚果云/NTFS 禁止；必须在白名单过滤之前）
+    .replace(FORBIDDEN_HALFWIDTH, "")
     // 白名单之外的字符直接删除（emoji、★、→ 等）
     .replace(DISALLOWED_CHARS, "")
     // 空白折叠为单个空格
     .replace(/\s+/g, " ");
 
-  // 字符数截断（按码点）
+  // 字符数上限（按码点）
   const limit = clampFilenameLength(maxLength);
-  if (limit !== Number.MAX_SAFE_INTEGER) {
-    s = Array.from(s).slice(0, limit).join("");
+  const overChars = limit !== Number.MAX_SAFE_INTEGER && Array.from(s).length > limit;
+  const overBytes = byteLimit !== Number.MAX_SAFE_INTEGER && utf8ByteSize(s) > byteLimit;
+  if (overChars || overBytes) {
+    // 超长：以 ... 收尾并补全未闭合的成对符号
+    s = truncateWithEllipsis(s, limit, byteLimit);
+  } else {
+    // 未超长：首尾清理，循环剔除首尾的非成对符号，成对符号（含引号）保留
+    s = trimUnpairedEdges(s);
   }
-  // UTF-8 字节硬上限
-  if (byteLimit !== Number.MAX_SAFE_INTEGER) {
-    s = truncateUtf8Bytes(s, byteLimit);
-  }
-  // 首尾清理：循环剔除首尾的非成对符号，成对符号（书名号/括号/引号等）保留
-  s = trimUnpairedEdges(s);
   // Windows 保留设备名加前缀（必须放在首尾清理之后，否则 `_` 会被清掉）
   if (WINDOWS_RESERVED.test(s)) s = `_${s}`;
   return s;
@@ -218,16 +276,19 @@ export function buildFilename(
   }
   let cleaned = sanitizeName(name, limit);
   // 文件名太短（<5 码点）时用正文前几句补全：若当前名已是首句则跳过，避免重复。
-  // 句子也经过同一套清洗，拼接后首尾符号仍会被剔除。
+  // 关键：拼接用「原始标题」（含被首尾剔除掉的叹号/引号符号）而非已清洗的 cleaned，
+  // 这样补句后第一句末尾符号变成中间符号，不再被首尾清理误删（v1.0.18）。
   if (Array.from(cleaned).length < 5) {
     const sentences = leadingSentences(markdown, 4, limit);
     const currentCore = sentenceCore(cleaned);
+    let base = name;
     for (const sentence of sentences) {
-      if (Array.from(cleaned).length >= 5) break;
+      if (Array.from(sanitizeName(base, limit)).length >= 5) break;
       const core = sentenceCore(sentence);
       // 太短的"句子"（如占位文字、单个词）不补，避免拼进无意义内容
       if (Array.from(core).length < 5 || core === currentCore) continue;
-      cleaned = sanitizeName(`${cleaned}${sentence}`, limit);
+      base = `${base}${sentence}`;
+      cleaned = sanitizeName(base, limit);
     }
   }
   return cleaned || "未命名网页文章";

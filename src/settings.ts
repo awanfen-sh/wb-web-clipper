@@ -12,7 +12,7 @@ export interface ToutiaoClipperSettings {
   hideShareMenu: boolean;
   /** 隐藏分享菜单时，自动剪藏是否顺带把正文图片下载到本地（默认不勾选） */
   saveImages: boolean;
-  /** 笔记名最大长度（字符数，不含扩展名），范围 10~120，默认 50；图片名主体用完整笔记名，仅超 OS 字节上限才截短 */
+  /** 笔记名最大长度（字符数，不含扩展名），范围 10~120，默认 60（另有 180 字节硬上限）；图片名主体用完整笔记名，仅超 OS 字节上限才截短 */
   maxFilenameLength: number;
   /** 剪藏完成后是否把新笔记打开为当前笔记 */
   openAfterClip: boolean;
@@ -35,7 +35,7 @@ export const DEFAULT_SETTINGS: ToutiaoClipperSettings = {
   timeFormat: "YYYY-MM-DD HH:mm",
   hideShareMenu: false,
   saveImages: false,
-  maxFilenameLength: 50,
+  maxFilenameLength: 60,
   openAfterClip: true,
   folderWithMonth: false,
   addFrontmatter: true,
@@ -176,11 +176,11 @@ export class ToutiaoClipperSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("笔记文件名最大长度")
       .setDesc(
-        "笔记文件名的最大字符数（不含扩展名），范围 10~120，默认 50。中文、英文、数字、空格各按 1 个字符计；超出时截断。正文图片的文件名使用完整笔记名 + 14 位唯一码，仅当接近系统单文件名字节上限时才截短，以保证与笔记名一致。标题里的网址和邮箱会被删除；引号、书名号、括号等成对符号直接删除；其它符号折叠为一个中文逗号。"
+        "笔记文件名的最大字符数（不含扩展名），范围 10~120，默认 60。中文、英文、数字、空格各按 1 个字符计；另受 180 字节硬上限约束：纯中文最多 60 字，纯英文可达 120 字，中英混排按 UTF-8 实际字节数计算，先到者生效。超长时以 ... 收尾，并补全截断处未闭合的成对符号。网址和邮箱整段删除；半角禁用标点（/ : * ? \" < > | 等）直接删除；书名号、括号、引号等成对符号首尾保留；emoji 和装饰符号删除；Windows 保留名自动加下划线。"
       )
       .addText((text) =>
         text
-          .setPlaceholder("50")
+          .setPlaceholder("60")
           .setValue(String(this.plugin.settings.maxFilenameLength ?? 30))
           .onChange(async (v) => {
             const n = Number.parseInt(v, 10);

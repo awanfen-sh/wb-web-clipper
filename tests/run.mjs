@@ -158,6 +158,14 @@ check("知乎懒加载占位 SVG 丢弃，真实图优先取 data-original 原�
   assert.ok(!md.includes("data:image"), "占位 SVG 不应进入正文");
   assert.equal((md.match(/!\[/g) || []).length, 1, "同一张图不应重复出现两次");
 });
+check("内嵌视频保留播放链接（v1.0.18）", () => {
+  // 微信 iframe data-src 里的 & 是 &amp; 转义，必须解码成可点的链接
+  const wx = htmlToMarkdown('<section><iframe class="video_iframe" data-src="https://mp.weixin.qq.com/mp/readtemplate?t=pages/video_player_tmpl&amp;action=mpvideo&amp;vid=wxv_123"></iframe></section>');
+  assert.ok(wx.includes("[▶ 播放视频](https://mp.weixin.qq.com/mp/readtemplate?t=pages/video_player_tmpl&action=mpvideo&vid=wxv_123)"), `微信视频链接应保留并解码：${wx}`);
+  const vid = htmlToMarkdown('<p>看视频</p><video src="https://cdn.example/v.mp4"></video>');
+  assert.ok(vid.includes("[▶ 播放视频](https://cdn.example/v.mp4)"), `video 链接应保留：${vid}`);
+  assert.ok(!wx.includes("iframe") && !wx.includes("data-src"), "不应残留标签属性");
+});
 check("HTML 实体解码", () => assert.equal(htmlToMarkdown("<p>甲&nbsp;乙 &amp; 丙</p>"), "甲 乙 & 丙"));
 check("乘号等命名实体解码（&times; 不得原样残留）", () => {
   const md = htmlToMarkdown("<p>3 &times; 4 &mdash; 5 &hellip;</p>");
@@ -257,13 +265,13 @@ check("标点全角替换保住原文样子，末尾非成对符号剔除", () =
   assert.equal(buildFilename("-标题-.", "正文"), "标题", "首尾 ASCII 标点删掉");
   assert.equal(buildFilename("《标题》", "正文"), "《标题》", "首尾全角书名号保留");
 });
-check("禁用半角标点→全角（Windows/Obsidian 安全），成对符号不再删除", () => {
-  assert.equal(buildFilename("标题(上)", "正文"), "标题（上）", "圆括号改全角");
-  assert.equal(buildFilename("《标题》测试", "正文"), "《标题》测试", "书名号保留");
-  assert.equal(buildFilename('"引号"包裹', "正文"), "＂引号＂包裹", "直引号改全角弯引号");
+check("禁用半角标点直接删除（坚果云/NTFS 安全），成对全角符号保留", () => {
+  assert.equal(buildFilename("标题(上)", "正文"), "标题上", "半角圆括号直删");
+  assert.equal(buildFilename("《标题》测试", "正文"), "《标题》测试", "全角书名号保留");
+  assert.equal(buildFilename('"引号"包裹', "正文"), "引号包裹", "半角直引号直删");
   assert.equal(buildFilename("「书名号」和『双』", "正文"), "「书名号」和『双』", "直角引号保留");
-  assert.equal(buildFilename("[方括号]与#标签", "正文"), "［方括号］与＃标签", "方括号/# 改全角，避免 Obsidian 链接语法");
-  assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据＇报道＇，＜事件＞（详情）", "单引号/尖括号改全角，中文逗号保留");
+  assert.equal(buildFilename("[方括号]与#标签", "正文"), "方括号与标签", "方括号/# 直删，避免 Obsidian 链接语法");
+  assert.equal(buildFilename("据'报道'，<事件>（详情）", "正文"), "据报道，事件（详情）", "半角单引号/尖括号直删，全角括号/中文逗号保留");
 });
 check("短文件名（<5 码点）用正文句子补全，不重复首句", () => {
   const md = "今天天气不错，适合出门散步。后文还有很多内容值得读。";
@@ -292,6 +300,27 @@ check("首尾非成对符号循环剔除，成对符号按类型保留", () => {
   // 中间的成对/非成对符号都不动
   assert.equal(buildFilename("如何？评价《这本书》", "正文"), "如何？评价《这本书》", "句中符号保留");
 });
+check("坚果云安全：斜杠直删、首尾空格剔除（v1.0.18）", () => {
+  const n = buildFilename("十几个聚合搜索，还有 2GB/s 的 IDM ！", "");
+  assert.equal(n, "十几个聚合搜索，还有 2GBs 的 IDM", "半角斜杠直删、句末叹号与尾随空格都清掉");
+  assert.ok(!/[\\/:*?"<>|]/.test(n), "不得含坚果云禁用符号");
+  assert.ok(!/\s$/.test(n), "不得以空格结尾");
+  assert.equal(buildFilename("  标题  ", ""), "标题", "首尾空格剔除");
+});
+check("叹号首尾删、引号首尾保留（v1.0.19）", () => {
+  assert.equal(buildFilename("！标题！", ""), "标题", "首尾叹号删");
+  assert.equal(buildFilename("“标题”", ""), "“标题”", "首尾中文弯引号保留");
+  assert.equal(buildFilename("‘标题’", ""), "‘标题’", "首尾单弯引号保留");
+  assert.equal(buildFilename("＂标题＂", ""), "＂标题＂", "首尾全角直引号保留");
+  assert.equal(buildFilename("笑不活了！再见", ""), "笑不活了！再见", "中间叹号保留");
+  assert.equal(buildFilename('他说“我爸是我爸”走了', ""), '他说“我爸是我爸”走了', "中间中文弯引号保留");
+  assert.equal(buildFilename("《标题", ""), "《标题", "原文单边符号保持原样，不补齐");
+  // 补句场景：第一句末尾叹号因补句变成中间符号，应保留
+  const md = "笑不活了！银行柜员让我去公证处开“我爸是我爸”，我当场把她问懵了。";
+  const name = buildFilename("笑不活了！", md);
+  assert.ok(name.includes("笑不活了！"), `补句后第一句末尾叹号应保留：${name}`);
+  assert.ok(name.includes("“我爸是我爸”"), `中间引号应保留：${name}`);
+});
 check("emoji 与装饰符号删除，不留占位", () => {
   assert.equal(buildFilename("重要★更新→✅", "正文"), "重要更新", "★/→/✅ 删除");
 });
@@ -300,9 +329,27 @@ check("Windows 保留设备名加下划线前缀", () => {
   assert.equal(buildFilename("com1", "正文"), "_com1");
   assert.equal(buildFilename("普通名字", "正文"), "普通名字");
 });
-check("UTF-8 字节硬上限 180（中文约 60 字），字符上限优先", () => {
-  assert.equal(Array.from(buildFilename("汉".repeat(100), "正文", 120)).length, 60, "120 字符被 180 字节截到 60 汉字");
-  assert.equal(buildFilename("汉".repeat(65), "正文"), "汉".repeat(50), "默认 50 字符上限先生效");
+check("UTF-8 字节硬上限 180（中文约 60 字），字符上限优先（v1.0.19：... 收尾）", () => {
+  const n120 = buildFilename("汉".repeat(100), "正文", 120);
+  assert.ok(n120.endsWith("..."), "120 设置下超长以 ... 收尾");
+  assert.ok(Array.from(n120).length <= 120 && Buffer.byteLength(n120) <= 180, "不越过任一上限");
+  const n60 = buildFilename("汉".repeat(65), "正文");
+  assert.equal(n60, "汉".repeat(57) + "...", "默认 60 字符上限：57 字 + ...");
+});
+check("截断以半角 ... 收尾并补齐未闭合的成对符号（v1.0.19）", () => {
+  const cpLen = (s) => Array.from(s).length;
+  // 双层嵌套：书名号 + 圆括号，闭合顺序必须为 ）》
+  const nested = buildFilename("《（" + "笑".repeat(100), "正文");
+  assert.ok(nested.endsWith("...）》"), `嵌套闭合顺序错误：${nested}`);
+  assert.ok(cpLen(nested) <= 60 && Buffer.byteLength(nested) <= 180, "嵌套截断不越上限");
+  // 引号截断：补中文弯引号
+  const quoted = buildFilename("“" + "笑".repeat(100), "正文");
+  assert.ok(quoted.endsWith("...”"), `引号闭合错误：${quoted}`);
+  // 尖括号 〈〉 首尾保留（原被白名单误删）
+  assert.equal(buildFilename("〈标题〉", "正文"), "〈标题〉", "中文尖括号保留");
+  // 原文单边不补齐；截断才补齐
+  assert.equal(buildFilename("《标题", "正文"), "《标题", "原文单边保持");
+  assert.equal(buildFilename("标题》", "正文"), "标题》", "原文单边保持");
 });
 check("删除网址与邮箱整段（不留逗号占位）", () => {
   assert.equal(buildFilename("教程 https://a.com/b 总结", "正文"), "教程 总结");
@@ -316,23 +363,23 @@ check("合法字符集保留：- _ . , 中文逗号与顿号、", () => {
   assert.equal(buildFilename("标题,v1.2_最终版", "正文"), "标题,v1.2_最终版");
   assert.equal(buildFilename("原理、实操、火候", "正文"), "原理、实操、火候", "顿号属合法字符，保留");
 });
-check("截断后落在 ASCII 标点/空格上再清理首尾", () => {
-  const name = "汉".repeat(49) + "-后文";
-  assert.equal(buildFilename(name, "正文"), "汉".repeat(49), "第50字符为半角连字符，截断后清掉");
+check("截断后落在 ASCII 标点/空格上再清理首尾，... 收尾", () => {
+  const name = "汉".repeat(59) + "-后文";
+  assert.equal(buildFilename(name, "正文"), "汉".repeat(57) + "...", "截断后清掉尾部连字符，以 ... 收尾");
 });
-check("禁用符号全角替换，空白/非法字符清理", () => {
-  assert.equal(buildFilename('a/b:c*d?e"f<g>h|i', "正文"), "a／b：c＊d？e＂f＜g＞h｜i");
-  assert.equal(buildFilename("哈哈！！！/// Western", "正文"), "哈哈！！！／／／ Western");
+check("禁用符号直接删除，空白/非法字符清理", () => {
+  assert.equal(buildFilename('a/b:c*d?e"f<g>h|i', "正文"), "abcdefghi");
+  assert.equal(buildFilename("哈哈！！！/// Western", "正文"), "哈哈！！！ Western", "半角斜杠直删，全角叹号在中间保留");
   assert.equal(buildFilename("a\u0000b✅c", "正文"), "abc", "控制字符和 emoji 删除");
 });
-check("50 汉字截断", () => {
+check("60 汉字截断（57 字 + ...）", () => {
   const n = "汉".repeat(65);
-  assert.equal(buildFilename(n, "正文"), "汉".repeat(50));
+  assert.equal(buildFilename(n, "正文"), "汉".repeat(57) + "...");
 });
-check("英文按码点截断到50", () => assert.equal(Array.from(buildFilename("a".repeat(70), "正文")).length, 50));
+check("英文按码点截断到60（57 字符 + ...）", () => assert.equal(buildFilename("a".repeat(70), "正文"), "a".repeat(57) + "..."));
 check("buildFilename 可按设置值截断", () => {
-  assert.equal(buildFilename("汉".repeat(65), "正文", 20), "汉".repeat(20));
-  assert.equal(buildFilename("汉".repeat(65), "正文", 5), "汉".repeat(50), "非法长度回退默认 50");
+  assert.equal(buildFilename("汉".repeat(65), "正文", 20), "汉".repeat(17) + "...");
+  assert.equal(buildFilename("汉".repeat(65), "正文", 5), "汉".repeat(57) + "...", "非法长度回退默认 60");
 });
 check("空白折叠", () => assert.equal(buildFilename("  多个   空格 \n 标题  ", "正文"), "多个 空格 标题"));
 check("首句提取", () => assert.equal(firstSentence("**重点**是这件事。后面还有很多内容。"), "重点是这件事。"));
@@ -581,6 +628,14 @@ check("微头条标题取正文第一句", () => {
 });
 check("普通图文标题仍沿用接口 title", () =>
   assert.equal(deriveTitle({ title: "  普通文章  " }, "<p>正文</p>"), "普通文章"));
+check("微头条话题链接开头 → 标题剥掉 # 与链接语法（v1.0.18）", () => {
+  const html = pickArticleHtml({
+    thread: { thread_base: { rich_content: '<a href="https://weitoutiao.zjurl.cn/topic/?id=1">#身体会说话！肝胆脾胃肾，这样自查虚实#</a><br>很多不舒服，去检查没大问题。' } },
+  });
+  const title = deriveTitle({ thread: { thread_base: {} } }, html);
+  assert.equal(title, "身体会说话！", `标题不应含 [ ] # ( ) 等链接语法：${title}`);
+  assert.ok(!/[\[\]#()]/.test(title));
+});
 
 // v1.0.16：小视频正文空壳时，用 title 文案补正文
 check("isVideoShell：视频空壳命中、正常正文/短标题不误伤", () => {
@@ -762,8 +817,8 @@ check("保存目录为空且开启月份时仅返回 YYYY-MM", () =>
 check("默认时间格式为 YYYY-MM-DD HH:mm（单空格）", () =>
   assert.equal(DEFAULT_SETTINGS.timeFormat, "YYYY-MM-DD HH:mm"));
 check("默认不保存图片", () => assert.equal(DEFAULT_SETTINGS.saveImages, false));
-check("笔记文件名最大长度默认 50，迁移旧字段与非法值", () => {
-  assert.equal(DEFAULT_SETTINGS.maxFilenameLength, 50);
+check("笔记文件名最大长度默认 60，迁移旧字段与非法值", () => {
+  assert.equal(DEFAULT_SETTINGS.maxFilenameLength, 60);
   const old = { ...DEFAULT_SETTINGS };
   delete old.maxFilenameLength;
   old.maxImageNameLength = 80;
@@ -771,11 +826,11 @@ check("笔记文件名最大长度默认 50，迁移旧字段与非法值", () =
   assert.equal(old.maxFilenameLength, 80, "旧字段 maxImageNameLength 应迁移");
   const bad = { ...DEFAULT_SETTINGS, maxFilenameLength: 999 };
   migrateLegacySettings(bad);
-  assert.equal(bad.maxFilenameLength, 50, "非法值回退默认 50");
-  // 旧默认 30（未自定义）应提升到新默认 50
+  assert.equal(bad.maxFilenameLength, 60, "非法值回退默认 60");
+  // 旧默认 30（未自定义）应提升到新默认 60
   const legacyDefault = { ...DEFAULT_SETTINGS, maxFilenameLength: 30 };
   migrateLegacySettings(legacyDefault);
-  assert.equal(legacyDefault.maxFilenameLength, 50, "旧默认 30 提升到新默认 50");
+  assert.equal(legacyDefault.maxFilenameLength, 60, "旧默认 30 提升到新默认 60");
   // 用户自定义的非默认 30 值保留
   const custom = { ...DEFAULT_SETTINGS, maxFilenameLength: 20 };
   migrateLegacySettings(custom);
@@ -1068,11 +1123,11 @@ check("unique 基于 URL 稳定且可区分", () => {
   assert.equal(uniqueCode(url), uniqueCode(url));
   assert.notEqual(uniqueCode(url), uniqueCode(url + "?b"));
 });
-check("clampImageNameLength：非法值回退默认 50，范围钳制 10~120", () => {
+check("clampImageNameLength：非法值回退默认 60，范围钳制 10~120", () => {
   assert.equal(clampImageNameLength(30), 30);
-  assert.equal(clampImageNameLength(5), 50);
-  assert.equal(clampImageNameLength(200), 50);
-  assert.equal(clampImageNameLength("abc"), 50);
+  assert.equal(clampImageNameLength(5), 60);
+  assert.equal(clampImageNameLength(200), 60);
+  assert.equal(clampImageNameLength("abc"), 60);
   assert.equal(clampImageNameLength(10), 10);
   assert.equal(clampImageNameLength(120), 120);
 });

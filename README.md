@@ -1,6 +1,6 @@
 # 网页剪藏助手 · WB Web Clipper
 
-版本：**v1.0.17**
+版本：**v1.0.19**
 
 把网页文章一键剪藏为 Markdown 笔记的 Obsidian 插件，安卓与桌面都能用。头条走移动端接口、知乎走登录票据通道、微信公众号与其它站点走通用正文提取；输出对齐 Obsidian 官方 Web Clipper 的 Article 模板（属性 + 干净正文 + 图片），离线可读、可编辑、可双链。
 
@@ -37,7 +37,7 @@ WB Web Clipper is an Obsidian plugin for saving web articles as clean Markdown n
 
 ## 安装
 
-**安卓 / 桌面通用**：解压 `wb-web-clipper-v1.0.17.zip`，把 `main.js`、`manifest.json`、`styles.css` 三个文件复制到：
+**安卓 / 桌面通用**：解压 `wb-web-clipper-v1.0.19.zip`，把 `main.js`、`manifest.json`、`styles.css` 三个文件复制到：
 
 ```
 <你的库目录>/.obsidian/plugins/wb-web-clipper/
@@ -65,7 +65,7 @@ WB Web Clipper is an Obsidian plugin for saving web articles as clean Markdown n
 | 时间格式 | `YYYY-MM-DD HH:mm` | 属性 `published` / `created` 的格式 |
 | 隐藏分享菜单 | 关闭 | 分享文章时直接剪藏、省一次点击 |
 | 保存笔记图片到本地 | 关闭 | 仅在上项开启时可用；自动剪藏时下载正文图片 |
-| 笔记文件名最大长度 | 50 | 超长截断（另有 180 字节上限）；网址/邮箱删除，禁用标点改全角保留原样，emoji/装饰符号删除 |
+| 笔记文件名最大长度 | 60 | 字符上限 + 180 字节硬上限先到者生效；超长以 `...` 收尾并补全成对符号；网址/邮箱删除，半角禁用标点直删，成对符号首尾保留，emoji/装饰符号删除 |
 | 剪藏后打开笔记 | 开启 | 完成后自动打开新笔记 |
 | 写入 frontmatter | 开启 | author / published / created / source |
 | 成功通知 | 开启 | 右上角提示 |
@@ -85,4 +85,4 @@ WB Web Clipper is an Obsidian plugin for saving web articles as clean Markdown n
 ## 开发与分发
 
 - 源码结构、关键技术决策、完整更新记录见 [history.md](history.md)。
-- 分发协议：MIT（见 `LICENSE`）；插件包为 `wb-web-clipper-v1.0.17.zip`（可直接解压安装的精简包）。
+- 分发协议：MIT（见 `LICENSE`）；插件包为 `wb-web-clipper-v1.0.19.zip`（可直接解压安装的精简包）。

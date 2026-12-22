@@ -137,6 +137,18 @@ function inline(text: string): string {
     const alt = decodeEntities(attr(a, "alt")).replace(/[\[\]]/g, "");
     return `![${alt}](${src})`;
   });
+  // 视频播放链接（v1.0.18）：微信/公众号内嵌 <iframe data-src=...>、通用
+  // <video src=...> 原本会被后面的 <[^>]+> 整段剥掉，正文只剩文字、播放入口全丢。
+  // 这里在剥标签前把播放地址提取成 Markdown 链接，保证至少留下可点的播放链接。
+  // 微信 data-src 里的 & 是 &amp; 转义，需先解码。
+  s = s.replace(/<(iframe|video|embed)\b([^>]*)>/gi, (_full, tag: string, a: string) => {
+    const raw = attr(a, "data-src") || attr(a, "src") || attr(a, "data-url");
+    if (!raw) return "";
+    const url = decodeEntities(raw);
+    if (!/^https?:\/\//i.test(url)) return "";
+    const label = tag.toLowerCase() === "video" ? "▶ 播放视频" : "▶ 播放视频";
+    return `\n\n[${label}](${url})\n\n`;
+  });
   // 链接
   s = s.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_full, a: string, inner: string) => {
     const href = attr(a, "href");

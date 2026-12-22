@@ -275,7 +275,13 @@ export function pickArticleHtml(article: ToutiaoArticle | undefined): string {
 export function deriveTitle(article: ToutiaoArticle, html: string): string {
   if (!article.thread?.thread_base && article.title) return article.title.trim();
   const md = htmlToMarkdown(html);
-  const firstPara = md.split(/\n{2,}/)[0] || "";
+  let firstPara = md.split(/\n{2,}/)[0] || "";
+  // v1.0.18：微头条常以话题链接开头，形如 [#话题文字#](https://...)。
+  // 直接取锚文本作为标题，避免把 markdown 链接语法 [ ] # ( ) 带进笔记名。
+  const topicLink = firstPara.match(/^\[(#[^\]]+#)\]\([^)]+\)\s*/);
+  if (topicLink) {
+    firstPara = topicLink[1].replace(/^#|#$/g, "") + firstPara.slice(topicLink[0].length);
+  }
   const matched = firstPara.match(/^[^。！？!?\n]+[。！？!?]?/);
   let title = (matched ? matched[0] : firstPara).trim();
   const chars = Array.from(title);
